@@ -50,7 +50,7 @@ jobs:
           # an x64 AppImage and overwrite the good one from the row above.
           - os: ubuntu-24.04-arm
             name: linux-arm64
-            dist_args: --linux deb
+            dist_args: --linux deb rpm pacman
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -87,6 +87,11 @@ jobs:
       - name: An fpm this machine can run
         if: runner.os == 'Linux'
         run: sudo gem install --no-document fpm
+      # fpm shells out to rpmbuild for the .rpm, and an Ubuntu runner has no rpm tooling at all.
+      # Without this the Fedora, RHEL and openSUSE package is the one that silently never appears.
+      - name: rpmbuild, for the .rpm
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
       - name: Build
         # predist copies ../shulgo-core in. --publish never: we attach the files ourselves below, so a
         # missing token is never an error.
@@ -109,6 +114,8 @@ jobs:
             desktop/dist/*.exe
             desktop/dist/*.AppImage
             desktop/dist/*.deb
+            desktop/dist/*.rpm
+            desktop/dist/*.pacman
           if-no-files-found: error
           retention-days: 30
 
