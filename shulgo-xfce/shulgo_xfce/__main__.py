@@ -16,7 +16,7 @@ import os
 import shutil
 import sys
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 
 
 def check():
