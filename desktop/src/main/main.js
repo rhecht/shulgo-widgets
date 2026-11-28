@@ -551,7 +551,7 @@ function registerIpc() {
     ipcMain.handle('shulgo:removeEverything', async () => {
         const mac = process.platform === 'darwin';
         const hadKey = Boolean(settings.apiKey);
-        const answer = await dialog.showMessageBox(settingsWindow ?? undefined, {
+        const asking = {
             type: 'warning',
             buttons: ['Remove', 'Cancel'],
             defaultId: 1,
@@ -571,7 +571,15 @@ function registerIpc() {
             checkboxLabel: mac ? 'Also move ShulGo to the Trash' : undefined,
             checkboxChecked: false,
             noLink: true,
-        });
+        };
+
+        // Two calls rather than one with `settingsWindow ?? undefined`: showMessageBox takes either
+        // (window, options) or (options), and there is no overload where the window is undefined.
+        // Passing it that way would have thrown whenever the Settings window happened to be shut,
+        // which is to say whenever somebody reached this from the tray.
+        const answer = settingsWindow
+            ? await dialog.showMessageBox(settingsWindow, asking)
+            : await dialog.showMessageBox(asking);
 
         if (answer.response !== 0) {
             return { ok: false };
@@ -594,7 +602,10 @@ function registerIpc() {
             // worth avoiding, and unlinking it on the page above is what actually revokes it.
         }
 
-        if (mac && answer.checkboxChecked) {
+        // app.isPackaged, because in a checkout the executable three levels up is
+        // node_modules/electron/dist/Electron.app — pressing this while developing would put the
+        // Electron install in the Trash and leave somebody wondering why npm run dev stopped.
+        if (mac && answer.checkboxChecked && app.isPackaged) {
             // ShulGo.app, three levels above the executable inside it.
             const bundle = join(app.getPath('exe'), '..', '..', '..');
             try {
