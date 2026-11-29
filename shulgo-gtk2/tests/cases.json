@@ -926,6 +926,24 @@
       "offlineNotice",
       [
         {
+          "why": "key"
+        },
+        false
+      ]
+    ],
+    [
+      "offlineNotice",
+      [
+        {
+          "why": "key"
+        },
+        true
+      ]
+    ],
+    [
+      "offlineNotice",
+      [
+        {
           "why": "offline"
         },
         true

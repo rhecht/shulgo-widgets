@@ -21,6 +21,25 @@ function warn(message, error) {
     } catch { /* nowhere to log */ }
 }
 
+/** Why the list is not current: the three cases that need different words.
+ *
+ * `key` matters because it is the one that never mends itself. A rejected key used to be filed as
+ * "unreachable" along with a dropped connection and a 500, so the panel said ShulGo was not
+ * answering and kept trying — of a server that had answered, clearly, with 401. Linking the same
+ * computer twice replaces the older key, so people arrive here by ordinary use.
+ *
+ * `http_401` as well as `invalid_key`, because that is the code when the server answers 401 with no
+ * JSON body for api.js to read a code out of.
+ */
+function reasonFor(code) {
+    if (code === 'offline')
+        return 'offline';
+    if (code === 'invalid_key' || code === 'no_key' || code === 'http_401')
+        return 'key';
+
+    return 'unreachable';
+}
+
 export class Store {
     /**
      * @param {import('./api.js').ShulGoApi} api
@@ -62,7 +81,7 @@ export class Store {
             offline: false,       // the machine says there's no network
             stale: false,         // what's shown was written down earlier, not fetched just now
             staleSince: null,     // unix seconds: when it was taken
-            why: null,            // 'offline' | 'unreachable' | null
+            why: null,            // 'offline' | 'key' | 'unreachable' | null
             zmanimForDate: null,  // the date the zmanim were worked out for
             nextTryAt: null,      // unix seconds: when we'll try again
 
@@ -224,13 +243,13 @@ export class Store {
                 this.state.error = null;
                 this.state.stale = Boolean(minyanim.stale);
                 this.state.staleSince = minyanim.stale ? minyanim.cachedAt : null;
-                this.state.why = minyanim.stale ? (minyanim.why === 'offline' ? 'offline' : 'unreachable') : null;
+                this.state.why = minyanim.stale ? reasonFor(minyanim.why) : null;
                 this.state.offline = minyanim.why === 'offline';
                 this._failures = minyanim.stale ? this._failures + 1 : 0;
             } else {
                 this.state.error = { code: minyanim.code, message: minyanim.message };
                 this.state.stale = false;
-                this.state.why = minyanim.code === 'offline' ? 'offline' : 'unreachable';
+                this.state.why = reasonFor(minyanim.code);
                 this.state.offline = minyanim.code === 'offline';
                 this._failures += 1;
             }

@@ -633,6 +633,22 @@ def offline_notice(state, has_anything):
     offline = state.get(u'why') == u'offline'
     taken = taken_at(state.get(u'staleSince'))
 
+    # A rejected key is not an outage, and it is the one failure retrying cannot mend. It used to
+    # arrive here as “ShulGo isn’t answering just now — it keeps trying in the background”, which
+    # blamed the wrong thing and promised something that could never happen.
+    if state.get(u'why') == u'key':
+        return {
+            u'tone': u'resting',
+            u'action': u'link',
+            u'title': u'This computer isn’t linked any more',
+            u'body': (u'Its key was replaced or removed, so these times have stopped updating. '
+                      u'Link it again.') if has_anything
+                     else (u'Its key was replaced or removed. Linking the same computer again '
+                           u'replaces the old key, so this happens if you link it twice. Link it '
+                           u'again and the times come back.'),
+            u'short': u'This computer isn’t linked any more',
+        }
+
     if has_anything:
         title = u'You’re offline' if offline else u'ShulGo isn’t answering'
 

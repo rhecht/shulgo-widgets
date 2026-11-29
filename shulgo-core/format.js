@@ -402,6 +402,24 @@ export function offlineNotice(state, hasAnything) {
     const offline = state.why === 'offline';
     const taken = takenAt(state.staleSince);
 
+    // A rejected key is not an outage, and it is the one failure that retrying cannot mend. It used
+    // to arrive here as "ShulGo isn't answering just now \u2014 it keeps trying in the background",
+    // which blamed the wrong thing and promised something that could never happen: somebody sat
+    // waiting for a widget that was never going to recover on its own. Linking the same computer
+    // twice replaces the older key, so this is a state people reach by ordinary means.
+    if (state.why === 'key') {
+        return {
+            tone: 'resting',
+            action: 'link',
+            title: 'This computer isn\u2019t linked any more',
+            body: hasAnything
+                ? 'Its key was replaced or removed, so these times have stopped updating. Link it again.'
+                : 'Its key was replaced or removed. Linking the same computer again replaces the old '
+                    + 'key, so this happens if you link it twice. Link it again and the times come back.',
+            short: 'This computer isn\u2019t linked any more',
+        };
+    }
+
     if (hasAnything) {
         const title = offline ? 'You’re offline' : 'ShulGo isn’t answering';
 

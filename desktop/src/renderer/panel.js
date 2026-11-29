@@ -226,9 +226,7 @@ function offlineStrip(n) {
     words.append(node('div', 'offline-body', n.body));
     strip.append(words);
 
-    const again = node('button', 'offline-retry', 'Try now');
-    again.addEventListener('click', () => window.shulgo.refresh());
-    strip.append(again);
+    strip.append(noticeButton(n, 'offline-retry'));
 
     return strip;
 }
@@ -244,11 +242,29 @@ function restingState(n) {
     box.append(node('div', 'resting-title', n.title));
     box.append(node('div', 'resting-body', n.body));
 
-    const again = node('button', 'primary', 'Try now');
-    again.addEventListener('click', () => window.shulgo.refresh());
-    box.append(again);
+    box.append(noticeButton(n, 'primary'));
 
     return box;
+}
+
+/** The button under a notice: what to do about it, which is not always "try again".
+ *
+ * "Try now" is right for an outage and wrong for a rejected key — that one never mends itself,
+ * however many times it is pressed, and somebody sat looking at a widget that said it was still
+ * trying. A notice that carries an action says what would actually help.
+ */
+function noticeButton(n, className) {
+    if (n.action === 'link') {
+        const link = node('button', className, 'Link this computer…');
+        link.addEventListener('click', () => window.shulgo.openSettings());
+
+        return link;
+    }
+
+    const again = node('button', className, 'Try now');
+    again.addEventListener('click', () => window.shulgo.refresh());
+
+    return again;
 }
 
 /** "Your clock says you're in Chicago now — still looking near Toronto?" */
