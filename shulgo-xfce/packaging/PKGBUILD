@@ -13,7 +13,7 @@
 # Asahi machine.
 
 pkgname=shulgo-xfce
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="The next minyan near you in the tray, with today's zmanim, from ShulGo"
 arch=('any')
