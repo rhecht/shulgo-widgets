@@ -330,7 +330,10 @@ export class Store {
 
     // ---- what the widget asks for -----------------------------------------------------------
 
-    /** The soonest minyan still ahead, whether or not you could get there, or null. */
+    /**
+     * The first minyan in ShulGo's order, or null. The server puts the ones you can get to in time first (soonest, the
+     * nearer on a tie), then the ones you'd be late for, so this is the soonest you can make whenever there is one.
+     */
     get nextMinyan() {
         return this.state.minyanim[0] ?? null;
     }
