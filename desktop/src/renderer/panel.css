@@ -87,7 +87,7 @@ nav button {
   border-radius: 9px;
   font-size: 12px;
   font-weight: 500;
-  color: #c3cddc;
+  color: #eef2f8;
 }
 
 nav button:hover {
@@ -119,7 +119,7 @@ main {
   padding: 3px 11px;
   border-radius: 99px;
   font-size: 11.5px;
-  color: #c3cddc;
+  color: #eef2f8;
   border: 1px solid rgba(143, 179, 234, 0.26);
 }
 
@@ -133,6 +133,122 @@ main {
   border-color: var(--accent);
   color: #fff;
   font-weight: 600;
+}
+
+/* ---- planning ahead ----------------------------------------------------------------------- */
+
+.when-chips {
+  padding-bottom: 6px;
+}
+
+.when-chips button[aria-pressed="true"] {
+  background: linear-gradient(var(--gold-light), var(--gold));
+  border-color: var(--gold);
+  color: #231900;
+}
+
+.when-chips .pick::after {
+  content: ' ▾';
+}
+
+.calendar {
+  margin: 0 0 8px;
+  padding: 8px 10px 10px;
+  border-radius: var(--radius);
+  background: var(--veil-raised);
+  border: 1px solid rgba(143, 179, 234, 0.26);
+}
+
+.calendar-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.calendar-head .icon-button {
+  font-size: 17px;
+  line-height: 1;
+}
+
+.calendar-head .icon-button:disabled {
+  visibility: hidden;
+}
+
+.calendar-title {
+  flex: 1;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+}
+
+.calendar-weekday {
+  padding: 3px 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--gold-light);
+}
+
+.calendar-grid button {
+  height: 27px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+
+.calendar-grid button:hover:enabled {
+  background: rgba(143, 179, 234, 0.24);
+}
+
+.calendar-grid button.today {
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+
+.calendar-grid button[aria-pressed="true"] {
+  background: linear-gradient(var(--gold-light), var(--gold));
+  color: #231900;
+  font-weight: 700;
+}
+
+/* Out of range: struck through rather than faded, because faded text on navy can't be read. */
+.calendar-grid button:disabled {
+  color: #cfd8e6;
+  text-decoration: line-through;
+  font-size: 11px;
+}
+
+.day-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 4px 7px;
+}
+
+.day-name {
+  flex: 0 0 auto;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--gold-light);
+}
+
+.day-hebrew {
+  min-width: 0;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.looking {
+  padding: 26px 0;
+  text-align: center;
 }
 
 .section {
@@ -298,7 +414,7 @@ main {
 }
 
 .zman.past {
-  opacity: 0.5;
+  font-size: 0.92em;
 }
 
 .zman.next {
@@ -323,7 +439,7 @@ main {
   flex: 0 0 100%;
   font-size: 10.5px;
   font-weight: 400;
-  color: #c6ceda;
+  color: #eef2f8;
   line-height: 1.4;
 }
 

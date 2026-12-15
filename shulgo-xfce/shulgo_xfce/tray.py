@@ -107,6 +107,7 @@ class ShulGoTray:
         # the wording code can be handed this dict as it stands.
         self.state = {
             'minyanim': [], 'zmanim': {}, 'events': [], 'shiurim': [],
+            'zone': None,
             'updated': 0, 'why': None, 'whyMessage': None, 'staleSince': 0, 'busy': False,
         }
 
@@ -159,6 +160,16 @@ class ShulGoTray:
             item.destination = None
             self.menu.append(item)
             self._items.append(item)
+
+        # Planning ahead: the menu is what's next from now, and this opens the window that isn't.
+        self.find_item = Gtk.MenuItem(label='Find a minyan')
+        find_menu = Gtk.Menu()
+        for label, day in (('Today', 'today'), ('Tomorrow', 'tomorrow'), ('Pick a day…', 'pick')):
+            choice = Gtk.MenuItem(label=label)
+            choice.connect('activate', self._on_find, day)
+            find_menu.append(choice)
+        self.find_item.set_submenu(find_menu)
+        self.menu.append(self.find_item)
 
         self.zmanim_item = Gtk.MenuItem(label='Today’s zmanim')
         self.zmanim_menu = Gtk.Menu()
@@ -345,6 +356,8 @@ class ShulGoTray:
         if zmanim.get('ok'):
             data = zmanim.get('data')
             self.state['zmanim'] = data if isinstance(data, dict) else {}
+            # Where the place is, so that "tomorrow" is tomorrow there.
+            self.state['zone'] = (zmanim.get('meta') or {}).get('timezone') or self.state['zone']
 
         if events.get('ok'):
             self.state['events'] = rows_in(events, 'events')
@@ -715,6 +728,22 @@ class ShulGoTray:
         uri = maps_uri(getattr(item, 'destination', None))
         if uri:
             self._open(uri)
+
+    def show_yourself(self):
+        """Started from the menu, or started again: open whatever this person needs next."""
+        if not self.api.has_key:
+            self._on_link()
+        elif config.saved_place(self.settings) is None:
+            self._on_settings()
+        else:
+            self._on_find(None, 'today')
+
+    def _on_find(self, _item, day):
+        # Imported here, not at the top: most sessions never open it.
+        from .find_window import FindWindow
+
+        window = FindWindow(self.api, self.settings, self.state['zone'], day=day)
+        window.present_with_time(Gtk.get_current_event_time())
 
     def _on_open_site(self, *_):
         self._open(self.api.site_url)

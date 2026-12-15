@@ -34,20 +34,20 @@ Both are ShulGo navy glass with a gold accent: the same palette as shulgo.com an
 
 ## Install
 
+The packages are at [shulgo.com/download](https://shulgo.com/download): a `.deb`, an `.rpm` and an Arch
+one, all called `shulgo-gnome`. They go in and come out like any other program. The first time ShulGo
+opens it asks whether to show itself in the top bar; the menu in its window changes that later.
+
+From a checkout, for yourself only and without root:
+
 ```bash
 ./install.sh
 ```
 
-Nothing goes outside `$HOME` and nothing needs root. Then:
+Log out and back in if the top bar doesn't show it. `./install.sh --extension` or `--app` installs one
+half only, and `./install.sh --uninstall` takes it all out again (your key and settings stay).
 
-```bash
-gnome-extensions enable jewbuntu@shulgo.com
-```
-
-On Xorg, log out and back in first. `./install.sh --extension` or `--app` installs one half only, and
-`./install.sh --uninstall` takes it all out again (your key and settings stay).
-
-Needs GNOME Shell 45–49 (Ubuntu 24.04 and later), `gjs` and `libglib2.0-bin`.
+Needs GNOME Shell 45 or later (Ubuntu 24.04, Debian 13), `gjs` and `libglib2.0-bin`.
 
 ## The API key
 

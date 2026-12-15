@@ -13,7 +13,8 @@ Type=Application
 Name=ShulGo
 GenericName=Minyan finder
 Comment=The next minyan near you in the tray, with today's zmanim
-Exec=shulgo-xfce
+# At login it only puts the icon up; started from the menu it opens a window as well.
+Exec=shulgo-xfce --at-login
 Icon=shulgo
 Terminal=false
 Keywords=minyan;shul;synagogue;zmanim;davening;

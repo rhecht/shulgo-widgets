@@ -55,6 +55,10 @@ BY_NAME = {
     'zmanimList': fmt.zmanim_list,
     'eventDate': fmt.event_date,
     'audienceLabel': fmt.audience_label,
+    'dayLabel': fmt.day_label,
+    'addDays': fmt.add_days,
+    'canPick': fmt.can_pick,
+    'nothingOn': fmt.nothing_on,
     'shiurSubtitle': fmt.shiur_subtitle,
 }
 

@@ -1,9 +1,9 @@
 {
   "generatedFrom": "shulgo-core/format.js",
-  "tz": null,
+  "tz": "America/Toronto",
   "locale": "en-US",
   "node": "v22.23.3",
-  "generatedOn": "2026-11-28",
+  "generatedOn": "2026-12-15",
   "results": [
     "Minyan",
     "Minyan",
@@ -265,6 +265,29 @@
     "",
     "",
     "nonsense",
-    "Feb 14, 2027"
+    "Feb 14, 2027",
+    "Today",
+    "Tomorrow",
+    "Fri, Nov 14",
+    "Fri, Nov 21",
+    "Fri, Dec 12",
+    "",
+    "2026-11-01",
+    "2026-11-02",
+    "2027-03-15",
+    "2027-01-01",
+    "2028-02-29",
+    false,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    "No more minyanim listed today",
+    "No more Maariv listed today",
+    "No Mincha listed for tomorrow",
+    "No minyanim listed for Sun, Nov 16",
+    "No Shacharis listed for Sun, Nov 16"
   ]
 }

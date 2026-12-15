@@ -277,6 +277,123 @@ export function eventDate(isoDate, now = nowUnix()) {
     }
 }
 
+// ---- planning ahead: today, tomorrow, or a day on the calendar --------------------------------------
+
+/** As far ahead as ShulGo keeps minyan times; its API answers nothing for a later date. */
+export const DAYS_AHEAD = 30;
+
+/** Y-M-D for right now in a time zone. A widget in Toronto may be looking at Jerusalem, where it is already tomorrow. */
+export function todayIn(zone, now = nowUnix()) {
+    const when = new Date(now * 1000);
+    if (zone) {
+        try {
+            const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+                timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+            }).formatToParts(when).map((p) => [p.type, p.value]));
+
+            return `${parts.year}-${parts.month}-${parts.day}`;
+        } catch { /* a zone this machine has never heard of: use its own clock */ }
+    }
+
+    return todayIso(when);
+}
+
+/** Y-M-D, some days later. */
+export function addDays(isoDate, days) {
+    const when = dateOnly(isoDate);
+    if (!when)
+        return null;
+    when.setDate(when.getDate() + days);
+
+    return todayIso(when);
+}
+
+/** The days somebody can pick, given what day it is at the place. */
+export function pickableDays(today) {
+    return { today, tomorrow: addDays(today, 1), max: addDays(today, DAYS_AHEAD) };
+}
+
+/** Is this a day ShulGo can answer for? */
+export function canPick(isoDate, today) {
+    return dateOnly(isoDate) !== null && isoDate >= today && isoDate <= addDays(today, DAYS_AHEAD);
+}
+
+/** "Today", "Tomorrow", or "Wed, Dec 16". */
+export function dayLabel(isoDate, today) {
+    if (isoDate === today)
+        return 'Today';
+    if (isoDate === addDays(today, 1))
+        return 'Tomorrow';
+    const when = dateOnly(isoDate);
+    if (!when)
+        return String(isoDate ?? '');
+    try {
+        return new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).format(when);
+    } catch {
+        return isoDate;
+    }
+}
+
+/** What an empty day says: "No Mincha listed for tomorrow", "No minyanim listed for Wed, Dec 16". */
+export function nothingOn(isoDate, today, tefillah = 'next') {
+    const label = dayLabel(isoDate, today);
+    const what = tefillah && tefillah !== 'next' ? tefillahLabel(tefillah) : 'minyanim';
+    if (label === 'Today')
+        return `No more ${what} listed today`;
+
+    return `No ${what} listed for ${label === 'Tomorrow' ? 'tomorrow' : label}`;
+}
+
+/**
+ * What goes under the time in a picked day's list. The heading already names the day, so a countdown is
+ * only worth the room when the minyan is close enough to be leaving for.
+ */
+export function plannedCountdown(item, now = nowUnix()) {
+    const minutes = minutesUntil(item?.starts_at, now);
+
+    return minutes !== null && minutes >= 0 && minutes < 180 ? countdown(minutes) : '';
+}
+
+/**
+ * One month laid out in weeks from Sunday, for the builds that have to draw their own calendar.
+ * Blank cells are null; a day outside what ShulGo can answer for is there but not pickable.
+ *
+ * @param {string} isoMonth Y-M
+ * @returns {{title: string, previous: string|null, next: string|null, weeks: Array<Array<{date: string, day: number, pickable: boolean, isToday: boolean}|null>>}}
+ */
+export function monthGrid(isoMonth, today) {
+    const [year, month] = isoMonth.split('-').map(Number);
+    const pad = (n) => String(n).padStart(2, '0');
+    const count = new Date(year, month, 0, 12).getDate();
+    const cells = new Array(new Date(year, month - 1, 1, 12).getDay()).fill(null);
+    for (let day = 1; day <= count; day++) {
+        const date = `${year}-${pad(month)}-${pad(day)}`;
+        cells.push({ date, day, pickable: canPick(date, today), isToday: date === today });
+    }
+    while (cells.length % 7)
+        cells.push(null);
+    const weeks = [];
+    for (let i = 0; i < cells.length; i += 7)
+        weeks.push(cells.slice(i, i + 7));
+
+    const beside = (by) => {
+        const d = new Date(year, month - 1 + by, 1, 12);
+
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+    };
+    let title = isoMonth;
+    try {
+        title = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(new Date(year, month - 1, 1, 12));
+    } catch { /* the numbers will do */ }
+
+    return {
+        title,
+        previous: beside(-1) >= today.slice(0, 7) ? beside(-1) : null,
+        next: beside(1) <= addDays(today, DAYS_AHEAD).slice(0, 7) ? beside(1) : null,
+        weeks,
+    };
+}
+
 /** Zmanim come back as an object; this puts them in clock order and says which is still ahead. */
 export function zmanimList(data, now = nowUnix()) {
     const rows = Object.entries(data || {})

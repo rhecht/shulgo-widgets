@@ -1,74 +1,65 @@
 # ShulGo on your desktop
 
-The next minyan near you, in the top bar — with upcoming events, mikvaos and today's zmanim. Built on
+The next minyan near you, beside the clock, with upcoming events, mikvaos and today's zmanim. And for
+planning ahead: the minyanim for today, tomorrow or any day in the next month. Built on
 [ShulGo](https://shulgo.com)'s public API.
 
-There are five things in here, and they share one brain.
+**To install it, go to [shulgo.com/download](https://shulgo.com/download).** It picks the file for your
+computer and gives the steps to install and uninstall it. The same files are on the
+[releases page](https://github.com/rhecht/shulgo-widgets/releases).
 
-| | what it is | state |
+| | what it is | packaged as |
 | --- | --- | --- |
-| [`jewbuntu/`](jewbuntu) | a GNOME Shell extension and a GTK app, for GNOME 45–50 | **tried and working**, on JewBuntu and GNOME Shell 50 |
-| [`desktop/`](desktop) | an Electron menu-bar / tray app for macOS, Windows and Linux | **macOS tried and working**; Windows and Linux build but **nobody has run them yet** |
-| [`shulgo-xfce/`](shulgo-xfce) | a Python 3 + GTK3 tray widget for Xfce, old hardware and 32-bit | **logic tested, window never run** — see its README |
+| [`desktop/`](desktop) | an Electron menu-bar / tray app for macOS, Windows 10 and 11, and 64-bit Linux | `.dmg`, `.exe`, `.deb`, `.rpm`, `.pacman`, AppImage |
+| [`jewbuntu/`](jewbuntu) | a GNOME Shell extension and a GTK 4 window, for GNOME 45 and later | `shulgo-gnome`: `.deb`, `.rpm`, Arch |
+| [`shulgo-xfce/`](shulgo-xfce) | a light Python 3 and GTK 3 tray widget for Xfce, any other tray, and 32-bit Linux | `.deb`, `.rpm`, Arch, and one `.run` for any other Linux |
+| [`shulgo-gtk2/`](shulgo-gtk2) | the same for a 2007 desktop: Python 2.5 and PyGTK | `.deb` |
+| [`windows-tray/`](windows-tray) | a PowerShell tray widget for Windows 7, 8 and 8.1 | `.exe` |
 | [`wordpress/`](wordpress) | a plugin that puts your shul's times on your own site with a shortcode | |
 | [`shulgo-core/`](shulgo-core) | the shared part: the API client, the offline cache, the wording | |
+| [`packaging/`](packaging) | builds everything that isn't Electron, and tries every package on a real system | |
 
 `shulgo-core` has no platform imports at all. Each platform hands it four things — a transport, a
 settings store, a locator and a storage adapter — and gets the same behaviour in return, so a minyan
 list says the same thing on GNOME as it does on a Mac. [Its README](shulgo-core/README.md) spells out
 the contract if you want to carry it somewhere new.
 
-With one exception, and it is an honest one. `shulgo-xfce` is **Python**, so it cannot import any of
-that — the machine it was written for has no usable JavaScript engine. It carries a hand port
-instead, and the port is held to the original by a test that runs the real `format.js` under node and
-insists the Python produces the same 138 strings. That is the arrangement any future port that can't
-run JavaScript — an iOS or Android home-screen widget, say — would have to make too.
+The Python and PowerShell ones can't import any of that: the machines they are for have no usable
+JavaScript engine. The two Python ones carry a hand port instead, held to the original by a test that
+runs the real `format.js` under node and insists the Python produces the same strings.
 
-## Getting it
+## Building it
 
-**GNOME (JewBuntu, Ubuntu, Fedora, anything with GNOME 45 or newer)**
-
-```sh
-cd jewbuntu && ./install.sh
-```
-
-Per-user, no root. It installs the top-bar extension, the ShulGo app, and the settings schema they
-share. `./install.sh --uninstall` takes it all out again.
-
-**macOS, Windows, Linux (the tray app)**
-
-Installers are built for all three by [the desktop
-workflow](https://github.com/rhecht/shulgo-widgets/actions/workflows/desktop.yml). To build it
-yourself:
+[The workflow](.github/workflows/desktop.yml) builds all of it, then installs each package on the system
+it is for, starts it, uninstalls it and checks that nothing is left. A release can't be made from a
+build that fails any of that. By hand:
 
 ```sh
-cd desktop && npm install && npm run dev
+cd desktop && npm ci && npm run dist                    # for the system you are on
+sh packaging/build-linux-widgets.sh packages            # everything else; needs fpm, rpmbuild, bsdtar, makensis
+docker run --rm -v "$PWD/packages:/p:ro" -v "$PWD/packaging:/t:ro" fedora sh /t/try-packages.sh /p
 ```
 
-Nothing is code-signed yet. macOS will say the app is from an unidentified developer — right-click ›
-Open the first time. Windows SmartScreen will warn before the installer runs. Linux needs no
-signature.
+To try a widget without a key or a network, `node tools/pretend-shulgo.mjs` is a ShulGo with made-up
+shuls in it. Point the widget's API address at `http://localhost:8099/api/v1`.
 
-**Xfce, or anything old**
+`jewbuntu/install.sh` still installs the GNOME half from a checkout, for one person, with no
+administrator; `./install.sh --uninstall` takes it out.
 
-```sh
-cd shulgo-xfce && python3 -m shulgo_xfce --check && python3 -m shulgo_xfce
-```
-
-Python 3.9+, PyGObject and GTK3; no Electron, no GNOME, no compiled code. There is an `arch=('any')`
-PKGBUILD in `shulgo-xfce/packaging`, which needs a release tag and a licence before it can go
-anywhere. Read that directory's README first — the logic is well tested and the GTK layer has never
-been run at all.
+Nothing is code-signed yet, so a Mac or Windows PC warns the first time.
+[shulgo.com/download](https://shulgo.com/download) says what to choose.
 
 **WordPress**
 
 Copy `wordpress/shulgo-minyanim` into `wp-content/plugins`, switch it on, then put
 `[shulgo_times shul="your-shul"]` in a page.
 
-## You need a ShulGo API key
+## Linking it to ShulGo
 
-Every piece here talks to `https://shulgo.com/api/v1`, which wants a key. Ask your ShulGo
-administrator for one, then paste it into the widget's own settings window.
+Choose **Link this computer** in the widget. It shows a short code; approve it at
+[shulgo.com/link](https://shulgo.com/link), on a phone or anywhere you are signed in. That gives the
+widget a key of its own, which you can take back at any time at
+[your devices](https://shulgo.com/account/devices). A key from ShulGo can be pasted into Settings instead.
 
 The key is never kept in GSettings or dconf, and never reaches a renderer process. It lives in a file
 only you can read — `~/.config/jewbuntu/shulgo.conf` on Linux, `shulgo.conf` in the app's data

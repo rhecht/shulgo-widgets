@@ -72,7 +72,6 @@
 
 .shulgo-hero-shul {
   font-size: 1em;
-  opacity: 0.85;
 }
 
 /* ---- rows ------------------------------------------------------------------------------- */
@@ -91,7 +90,7 @@
 .shulgo-urgency-comfortable { color: @success_color; }
 .shulgo-urgency-tight       { color: @warning_color; }
 .shulgo-urgency-missed      { color: @error_color; }
-.shulgo-urgency-unknown     { opacity: 0.5; }
+.shulgo-urgency-unknown     { opacity: 1; }
 
 .shulgo-event-date {
   font-weight: 700;
@@ -133,7 +132,6 @@
 
 .shulgo-candles {
   font-size: 0.9em;
-  opacity: 0.7;
   margin: 4px 0 16px 0;
 }
 
@@ -141,6 +139,18 @@
 
 .shulgo-credit {
   font-size: 0.85em;
-  opacity: 0.6;
   margin-bottom: 14px;
+}
+
+/* ---- nothing faded -------------------------------------------------------------------------
+ * libadwaita draws second lines at a little over half strength, which on a dark window is grey on
+ * nearly black. Here they are set apart by size alone. */
+
+.dim-label,
+row .subtitle,
+windowtitle .subtitle,
+statuspage .description,
+preferencesgroup .description,
+preferencesgroup label.body {
+  opacity: 1;
 }

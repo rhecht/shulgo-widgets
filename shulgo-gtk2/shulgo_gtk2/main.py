@@ -16,7 +16,7 @@ from __future__ import with_statement
 import os
 import sys
 
-VERSION = u'1.0.0'
+VERSION = u'1.2.0'
 
 
 def check():

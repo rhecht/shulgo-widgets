@@ -16,7 +16,7 @@ import os
 import shutil
 import sys
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 
 
 def check():
@@ -135,13 +135,30 @@ def main(argv=None):
     GLib.set_prgname('shulgo-xfce')
     GLib.set_application_name('ShulGo')
 
-    from .tray import ShulGoTray
+    # One icon, however many times it is started. Choosing ShulGo in the menu when it is already in the
+    # tray means "show me", so that is what the copy already running is asked to do.
+    from .only import Only
 
-    # GLib's default SIGINT handling would leave the icon behind; this way Ctrl-C quits cleanly.
+    at_login = '--at-login' in argv
+    only = Only()
+    if not only.first:
+        if not at_login:
+            only.ask_to_show()
+
+        return 0
+
+    # GLib's default SIGINT handling would leave the icon behind; this way Ctrl-C quits cleanly. And an
+    # "are you there?" that arrives before the tray is up must not be the end of it, as it would be by default.
     import signal
     signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+
+    from .tray import ShulGoTray
 
     tray = ShulGoTray()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda: tray.show_yourself() or True)
+    if not at_login:
+        GLib.idle_add(tray.show_yourself)  # returns None, so once
     try:
         Gtk.main()
     finally:

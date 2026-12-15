@@ -339,6 +339,63 @@ def event_date(iso_date, now=None):
     return u'%s %d, %d' % (_MONTHS[t.tm_mon - 1], t.tm_mday, t.tm_year)
 
 
+# ---- planning ahead: today, tomorrow, or a day on the calendar ---------------------------------
+
+# As far ahead as ShulGo keeps minyan times; its API answers nothing for a later date.
+DAYS_AHEAD = 30
+
+
+def add_days(iso_date, days):
+    u"""Y-M-D, some days later."""
+    when = _date_only(iso_date)
+
+    return None if when is None else today_iso(when + days * 86400)
+
+
+def can_pick(iso_date, today):
+    u"""Is this a day ShulGo can answer for?"""
+    if _date_only(iso_date) is None:
+        return False
+
+    return today <= iso_date <= add_days(today, DAYS_AHEAD)
+
+
+def day_label(iso_date, today):
+    u""""Today", "Tomorrow", or "Wed, Dec 16"."""
+    if iso_date == today:
+        return u'Today'
+    if iso_date == add_days(today, 1):
+        return u'Tomorrow'
+    when = _date_only(iso_date)
+    if when is None:
+        return _text(iso_date or u'')
+    t = time.localtime(when)
+
+    return u'%s, %s %d' % (_WEEKDAYS[t.tm_wday], _MONTHS[t.tm_mon - 1], t.tm_mday)
+
+
+def nothing_on(iso_date, today, tefillah=u'next'):
+    u"""What an empty day says: "No Mincha listed for tomorrow"."""
+    label = day_label(iso_date, today)
+    what = tefillah_label(tefillah) if tefillah and tefillah != u'next' else u'minyanim'
+    if label == u'Today':
+        return u'No more %s listed today' % what
+
+    return u'No %s listed for %s' % (what, u'tomorrow' if label == u'Tomorrow' else label)
+
+
+def planned_rows(rows, now=None):
+    u"""A picked day's minyanim, without any that began while the list was on its way here."""
+    now = now_unix() if now is None else now
+    keep = []
+    for row in rows or []:
+        at = to_unix((row or {}).get(u'starts_at'))
+        if at is None or at > now - 60:
+            keep.append(row)
+
+    return keep
+
+
 def audience_label(code):
     u""""Women" or "Men" for a shiur meant for one of them, and nothing when it's for everyone.
 
@@ -428,10 +485,9 @@ def minyan_subtitle(item, mode=u'drive'):
     u"""The one line under a minyan's name: shul, distance, how long to get there, nusach."""
     item = item or {}
     bits = []
-    if item.get(u'kind') == u'live':
-        bits.append(u'Forming now' if (item.get(u'live') or {}).get(u'notes') else u'Forming nearby')
-    elif (item.get(u'shul') or {}).get(u'display_name'):
-        bits.append(item[u'shul'][u'display_name'])
+    where = minyan_where(item)
+    if where:
+        bits.append(where)
 
     d = miles(item.get(u'distance_miles'))
     if d:
@@ -443,6 +499,15 @@ def minyan_subtitle(item, mode=u'drive'):
         bits.append(item[u'nusach'])
 
     return u' · '.join(bits)
+
+
+def minyan_where(item):
+    u"""Where a minyan is, in as many words as there are: a shul's name, or that it is forming."""
+    item = item or {}
+    if item.get(u'kind') == u'live':
+        return u'Forming now' if (item.get(u'live') or {}).get(u'notes') else u'Forming nearby'
+
+    return ((item.get(u'shul') or {}).get(u'display_name')) or u''
 
 
 def minyan_note(item):

@@ -360,6 +360,15 @@ class Tray(object):
                     sensitive=False))
 
         menu.append(gtk.SeparatorMenuItem())
+        find = gtk.MenuItem(u'Find a minyan')
+        days = gtk.Menu()
+        for text, day in ((u'Today', u'today'), (u'Tomorrow', u'tomorrow'),
+                          (u'Pick a day…', u'pick')):
+            item = gtk.MenuItem(text)
+            item.connect('activate', self._on_find, day)
+            days.append(item)
+        find.set_submenu(days)
+        menu.append(find)
         for text, handler in (
             (u'Refresh now', self._on_refresh),
             (u'Link this computer…', self._on_link),
@@ -393,6 +402,10 @@ class Tray(object):
 
     def _on_refresh(self, *ignored):
         self.refresh(fresh=True)
+
+    def _on_find(self, item, day):
+        from .find_window import FindWindow
+        FindWindow(self, day).show()
 
     def _on_settings(self, *ignored):
         from .windows import SettingsWindow

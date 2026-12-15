@@ -27,6 +27,7 @@ import { Config, SCHEMA_ID, loadApiKey } from './shulgo/gnome/settings.js';
 import { Locator } from './shulgo/gnome/geo.js';
 import { adwaitaColors } from './shulgo/core/palette.js';
 import { accountPage, barPage, placePage } from './shulgo/gnome/prefs-pages.js';
+import * as TopBar from './shulgo/gnome/topbar.js';
 
 const APP_ID = 'com.shulgo.ShulGo';
 
@@ -36,6 +37,11 @@ const SECTIONS = [
     { id: 'mikvaos', title: 'Mikvaos', icon: 'weather-showers-symbolic' },
     { id: 'zmanim', title: 'Zmanim', icon: 'daytime-sunset-symbolic' },
 ];
+
+const VERSION = '1.2.0';
+
+/** As many of a picked day's minyanim as the window lists; the rest are a click away on ShulGo. */
+const DAY_ROWS = 100;
 
 const TEFILLAH_CHIPS = [
     { id: 'next', label: 'Next' },
@@ -91,12 +97,24 @@ function presentPreferences(parent, pages) {
     window.present();
 }
 
+/**
+ * A row whose words came from ShulGo. They are set once the row exists: GObject announces everything handed to a
+ * constructor together, and the row reads the & in a shul's name as markup before it hears that there is none.
+ */
+function plainRow({ title, subtitle, ...rest }) {
+    const row = new Adw.ActionRow({ ...rest, use_markup: false });
+    row.title = title;
+    row.subtitle = subtitle ?? '';
+
+    return row;
+}
+
 function presentAbout(parent) {
     const fields = {
         application_name: 'ShulGo',
         application_icon: APP_ID,
         developer_name: 'ShulGo · JewBuntu',
-        version: '1.0',
+        version: VERSION,
         comments: 'Minyanim, events, mikvaos and zmanim near you, from shulgo.com.',
         website: 'https://shulgo.com',
         license_type: Gtk.License.MIT_X11,
@@ -256,10 +274,11 @@ class ShulGoWindow extends Adw.ApplicationWindow {
 
         const contentView = new Adw.ToolbarView({ content: contentBox });
         contentView.add_top_bar(header);
+        this._toasts = new Adw.ToastOverlay({ child: contentView });
 
         this._split = new Adw.NavigationSplitView({
             sidebar: new Adw.NavigationPage({ title: 'ShulGo', child: sidebarView }),
-            content: new Adw.NavigationPage({ title: 'ShulGo', child: contentView }),
+            content: new Adw.NavigationPage({ title: 'ShulGo', child: this._toasts }),
             min_sidebar_width: 200,
             max_sidebar_width: 260,
         });
@@ -277,9 +296,16 @@ class ShulGoWindow extends Adw.ApplicationWindow {
         this._sidebarList.select_row(this._sidebarList.get_row_at_index(Math.max(0, wanted)));
     }
 
+    /** A line at the bottom of the window that goes away by itself. */
+    say(title) {
+        this._toasts.add_toast(new Adw.Toast({ title, timeout: 8 }));
+    }
+
     _menuButton() {
         const menu = new Gio.Menu();
         menu.append('Settings', 'app.preferences');
+        if (TopBar.available())
+            menu.append('Show in the top bar', 'app.top-bar');
         menu.append('Open shulgo.com', 'app.website');
         menu.append('About ShulGo', 'app.about');
 
@@ -376,6 +402,13 @@ class ShulGoWindow extends Adw.ApplicationWindow {
     }
 
     _render() {
+        // Drawing the window again would take an open calendar out of somebody's hands. It waits till that shuts.
+        if (this._whenCalendar?.visible) {
+            this._drawingOwed = true;
+
+            return;
+        }
+        this._drawingOwed = false;
         const { state } = this._store;
 
         this._windowTitle.title = state.place?.label
@@ -460,10 +493,9 @@ class ShulGoWindow extends Adw.ApplicationWindow {
         if (state.needsKey) {
             this._status(box, {
                 icon: 'dialog-password-symbolic',
-                title: 'Add your ShulGo API key',
-                description: 'Ask your ShulGo administrator for one. Settings has the box to paste '
-                    + 'it into.',
-                actionLabel: 'Open Settings',
+                title: 'This computer isn’t linked yet',
+                description: 'Linking shows a short code to approve on your phone — nothing long to copy.',
+                actionLabel: 'Link this computer…',
                 onAction: () => this.application.activate_action('preferences', null),
             });
 
@@ -495,24 +527,33 @@ class ShulGoWindow extends Adw.ApplicationWindow {
         const { state } = this._store;
         const headline = this._store.headline;
 
-        if (headline)
+        box.append(this._whenChips());
+
+        if (headline && !state.day)
             box.append(this._hero(headline));
 
+        // "Next" is what's next from now. On a picked day the same choice means all of them.
         const chips = new Gtk.Box({ spacing: 6, halign: Gtk.Align.CENTER });
         for (const c of TEFILLAH_CHIPS) {
-            chips.append(chip(c.label, this._config.tefillah === c.id, () => {
+            chips.append(chip(c.id === 'next' && state.day ? 'All' : c.label, this._config.tefillah === c.id, () => {
                 this._config.tefillah = c.id;
                 this._store.refresh();
             }));
         }
         box.append(chips);
 
+        if (state.day) {
+            this._renderDay(box, state.day);
+
+            return;
+        }
+
         const rest = state.minyanim.filter((m) => m !== headline);
         if (!rest.length && !headline) {
             this._status(box, {
                 icon: 'alarm-symbolic',
                 title: `Nothing in the next ${this._config.windowMinutes} minutes`,
-                description: 'Try looking further ahead, or a different tefillah.',
+                description: 'Try Today or Tomorrow above, or a different tefillah.',
             });
 
             return;
@@ -525,6 +566,89 @@ class ShulGoWindow extends Adw.ApplicationWindow {
             box.append(group);
 
         box.append(this._moreButton(`${this._api.siteUrl}/next`, 'See every minyan on ShulGo'));
+    }
+
+    /** From now, today, tomorrow, or a day off the calendar. */
+    _whenChips() {
+        const { day } = this._store.state;
+        const days = F.pickableDays(this._store.today);
+        const other = day && day.date !== days.today && day.date !== days.tomorrow;
+        const go = (date) => this._store.pickDay(date).catch((e) => logError(e, 'ShulGo: could not look that day up'));
+
+        const row = new Gtk.Box({ spacing: 6, halign: Gtk.Align.CENTER });
+        row.append(chip('From now', !day, () => go(null)));
+        row.append(chip('Today', day?.date === days.today, () => go(days.today)));
+        row.append(chip('Tomorrow', day?.date === days.tomorrow, () => go(days.tomorrow)));
+
+        const calendar = new Gtk.Calendar();
+        const [y, m, d] = (day?.date ?? days.today).split('-').map(Number);
+        calendar.select_day(GLib.DateTime.new_local(y, m, d, 12, 0, 0));
+        const note = new Gtk.Label({
+            label: `Up to ${F.dayLabel(days.max, days.today)}`,
+            css_classes: ['caption'],
+        });
+        const inside = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6 });
+        inside.append(calendar);
+        inside.append(note);
+        const popover = new Gtk.Popover({ child: inside });
+        this._whenCalendar = popover;
+        popover.connect('closed', () => {
+            if (this._whenCalendar === popover)
+                this._whenCalendar = null;
+            if (this._drawingOwed)
+                this._render();
+        });
+        calendar.connect('day-selected', () => {
+            const picked = calendar.get_date().format('%Y-%m-%d');
+            // Turning the month selects a day in it as well; only a day ShulGo can answer for is an answer.
+            if (!F.canPick(picked, days.today)) {
+                note.label = `Pick a day from today up to ${F.dayLabel(days.max, days.today)}`;
+
+                return;
+            }
+            popover.popdown();
+            go(picked);
+        });
+        row.append(new Gtk.MenuButton({
+            label: other ? F.dayLabel(day.date, days.today) : 'Pick a day',
+            popover,
+            css_classes: other ? ['shulgo-chip', 'shulgo-chip-active'] : ['shulgo-chip'],
+        }));
+
+        return row;
+    }
+
+    /** A whole day's minyanim, in the order they start. */
+    _renderDay(box, day) {
+        const today = this._store.today;
+        const label = F.dayLabel(day.date, today);
+        const rows = day.minyanim.slice(0, DAY_ROWS);
+
+        if (!rows.length) {
+            this._status(box, day.error ? {
+                icon: 'dialog-warning-symbolic',
+                title: 'ShulGo couldn’t answer',
+                description: day.error.message,
+                actionLabel: 'Try again',
+                onAction: () => this._store.pickDay(day.date),
+            } : {
+                icon: 'alarm-symbolic',
+                title: day.loading ? 'Looking…' : F.nothingOn(day.date, today, this._config.tefillah),
+                description: day.loading ? '' : 'Try a different tefillah, or another day.',
+            });
+
+            return;
+        }
+
+        const group = new Adw.PreferencesGroup({
+            title: GLib.markup_escape_text(label, -1),
+            description: GLib.markup_escape_text(F.hebrewDayLine(day.calendar), -1),
+        });
+        for (const item of rows)
+            group.add(this._minyanRow(item, true));
+        box.append(group);
+        box.append(this._moreButton(`${this._api.siteUrl}/next?d=${day.date}&t=${this._config.tefillah}`,
+            day.minyanim.length > rows.length ? `${day.minyanim.length - rows.length} more on ShulGo` : 'This day on ShulGo'));
     }
 
     /** The big card: the soonest minyan you could still get to. */
@@ -588,13 +712,13 @@ class ShulGoWindow extends Adw.ApplicationWindow {
         return card;
     }
 
-    _minyanRow(item) {
-        const urgency = F.urgency(item);
-        const row = new Adw.ActionRow({
+    /** `planned`: one in a picked day's list, where nobody has worked out whether you'd get there in time. */
+    _minyanRow(item, planned = false) {
+        const urgency = planned && item.can_make_it !== false ? 'planned' : F.urgency(item);
+        const row = plainRow({
             title: `${item.display_time} · ${F.tefillahLabel(item.tefillah)}`,
             subtitle: F.minyanSubtitle(item, this._config.travelMode),
             activatable: true,
-            use_markup: false,
         });
 
         const dot = new Gtk.Image({
@@ -605,12 +729,13 @@ class ShulGoWindow extends Adw.ApplicationWindow {
                 tight: 'You would have to leave now',
                 missed: 'Too far to make it',
                 unknown: 'ShulGo couldn’t work out the drive',
-            }[urgency],
+            }[urgency] ?? null,
         });
-        row.add_prefix(dot);
+        if (urgency !== 'planned')
+            row.add_prefix(dot);
 
         const countdown = new Gtk.Label({
-            label: F.countdown(F.minutesUntil(item.starts_at)),
+            label: planned ? F.plannedCountdown(item) : F.countdown(F.minutesUntil(item.starts_at)),
             css_classes: ['shulgo-row-countdown', `shulgo-urgency-${urgency}`],
             valign: Gtk.Align.CENTER,
         });
@@ -653,12 +778,11 @@ class ShulGoWindow extends Adw.ApplicationWindow {
 
         const group = new Adw.PreferencesGroup({ title: 'Coming up' });
         for (const event of events) {
-            const row = new Adw.ActionRow({
+            const row = plainRow({
                 title: event.title || '',
                 subtitle: [event.when, event.where, event.online ? 'Online' : '', F.miles(event.distance_miles)]
                     .filter((x) => x).join(' · '),
                 activatable: true,
-                use_markup: false,
             });
             row.add_prefix(new Gtk.Label({
                 label: F.eventDate(event.date),
@@ -694,12 +818,11 @@ class ShulGoWindow extends Adw.ApplicationWindow {
         const group = new Adw.PreferencesGroup({ title: 'Nearest first' });
         for (const mikvah of mikvaos) {
             const whom = (mikvah.for ?? []).map(F.forWhomLabel).join(', ');
-            const row = new Adw.ActionRow({
+            const row = plainRow({
                 title: mikvah.name || '',
                 subtitle: [whom, mikvah.address, mikvah.city, F.miles(mikvah.distance_mi)]
                     .filter((x) => x).join(' · '),
                 activatable: true,
-                use_markup: false,
             });
             row.add_prefix(new Gtk.Image({ icon_name: 'weather-showers-symbolic', css_classes: ['shulgo-mikvah-icon'] }));
 
@@ -757,11 +880,10 @@ class ShulGoWindow extends Adw.ApplicationWindow {
         }
 
         for (const zman of rows) {
-            const row = new Adw.ActionRow({
+            const row = plainRow({
                 title: zman.label,
                 subtitle: zman.about || '',
                 css_classes: zman.isNext ? ['shulgo-zman-next'] : (zman.past ? ['dim-label'] : []),
-                use_markup: false,
             });
             row.add_suffix(new Gtk.Label({
                 label: zman.display,
@@ -845,6 +967,32 @@ class ShulGoApp extends Adw.Application {
             this._window = new ShulGoWindow(this, { api: this._api, config: this._config, store: this._store });
         this._window.present();
         this._store.refresh();
+        this._offerTopBar();
+    }
+
+    /** Once, the first time the window opens: installing the package can't switch the top-bar widget on. */
+    _offerTopBar() {
+        const { settings } = this._config;
+        if (!TopBar.available() || TopBar.isOn() || !settings.settings_schema.has_key('offered-top-bar')
+            || settings.get_boolean('offered-top-bar'))
+            return;
+        settings.set_boolean('offered-top-bar', true);
+
+        const dialog = new Adw.MessageDialog({
+            transient_for: this._window,
+            heading: 'Show ShulGo in the top bar?',
+            body: 'The next minyan near you, beside the clock, with the rest one click away.',
+        });
+        dialog.add_response('no', 'Not now');
+        dialog.add_response('yes', 'Show it');
+        dialog.set_response_appearance('yes', Adw.ResponseAppearance.SUGGESTED);
+        dialog.default_response = 'yes';
+        dialog.close_response = 'no';
+        dialog.connect('response', (_d, response) => {
+            if (response === 'yes')
+                this._topBar.change_state(new GLib.Variant('b', true));
+        });
+        dialog.present();
     }
 
     vfunc_shutdown() {
@@ -908,6 +1056,17 @@ class ShulGoApp extends Adw.Application {
         add('about', () => presentAbout(this._window));
         add('refresh', () => this._store.refresh({ fresh: true }));
         add('quit', () => this.quit());
+
+        this._topBar = new Gio.SimpleAction({
+            name: 'top-bar', state: new GLib.Variant('b', TopBar.available() && TopBar.isOn()),
+        });
+        this._topBar.connect('change-state', (action, value) => {
+            TopBar.turn(value.unpack());
+            action.set_state(value);
+            if (value.unpack() && !TopBar.known())
+                this._window?.say('ShulGo will be in the top bar the next time you log in.');
+        });
+        this.add_action(this._topBar);
 
         this.set_accels_for_action('app.refresh', ['<Control>r', 'F5']);
         this.set_accels_for_action('app.quit', ['<Control>q']);

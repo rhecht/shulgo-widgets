@@ -252,6 +252,79 @@ def event_date(iso_date, now=None):
     return '%s %d, %d' % (_MONTHS[t.tm_mon - 1], t.tm_mday, t.tm_year)
 
 
+# ---- planning ahead: today, tomorrow, or a day on the calendar ---------------------------------
+
+# As far ahead as ShulGo keeps minyan times; its API answers nothing for a later date.
+DAYS_AHEAD = 30
+
+
+def today_in(zone, now=None):
+    """Y-M-D for right now in a time zone, or on this machine's own clock when the zone is unknown."""
+    if zone:
+        try:
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+
+            return datetime.fromtimestamp(now_unix() if now is None else now,
+                                          ZoneInfo(zone)).strftime('%Y-%m-%d')
+        except Exception:
+            # No zoneinfo before 3.9, and no time zone files at all on a pared-down install.
+            pass
+
+    return today_iso(now)
+
+
+def add_days(iso_date, days):
+    """Y-M-D, some days later."""
+    when = _date_only(iso_date)
+
+    return None if when is None else today_iso(when + days * 86400)
+
+
+def can_pick(iso_date, today):
+    """Is this a day ShulGo can answer for?"""
+    if _date_only(iso_date) is None:
+        return False
+
+    return today <= iso_date <= add_days(today, DAYS_AHEAD)
+
+
+def day_label(iso_date, today):
+    """"Today", "Tomorrow", or "Wed, Dec 16"."""
+    if iso_date == today:
+        return 'Today'
+    if iso_date == add_days(today, 1):
+        return 'Tomorrow'
+    when = _date_only(iso_date)
+    if when is None:
+        return str(iso_date or '')
+    t = time.localtime(when)
+
+    return '%s, %s %d' % (_WEEKDAYS[t.tm_wday], _MONTHS[t.tm_mon - 1], t.tm_mday)
+
+
+def nothing_on(iso_date, today, tefillah='next'):
+    """What an empty day says: "No Mincha listed for tomorrow"."""
+    label = day_label(iso_date, today)
+    what = tefillah_label(tefillah) if tefillah and tefillah != 'next' else 'minyanim'
+    if label == 'Today':
+        return 'No more %s listed today' % what
+
+    return 'No %s listed for %s' % (what, 'tomorrow' if label == 'Tomorrow' else label)
+
+
+def planned_rows(rows, now=None):
+    """A picked day's minyanim, without any that began while the list was on its way here."""
+    now = now_unix() if now is None else now
+    keep = []
+    for row in rows or []:
+        at = to_unix((row or {}).get('starts_at'))
+        if at is None or at > now - 60:
+            keep.append(row)
+
+    return keep
+
+
 def audience_label(code):
     """"Women" or "Men" for a shiur meant for one of them, and nothing when it's for everyone.
 

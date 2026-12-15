@@ -59,7 +59,7 @@
 
 .shulgo-pill-unknown {
   background-color: rgba(11, 18, 32, 0.82);
-  color: #c3cddc;
+  color: #eef2f8;
 }
 
 /* ---- the glass the menu is made of ------------------------------------------------------- */
@@ -105,7 +105,7 @@
 .shulgo-hebrew-date {
   font-size: 0.85em;
   padding-top: 1px;
-  color: #bac4d3;
+  color: #eef2f8;
 }
 
 .shulgo-spinner {
@@ -150,7 +150,7 @@
   border-radius: 9px;
   font-size: 0.92em;
   font-weight: 500;
-  color: #c3cddc;
+  color: #eef2f8;
 }
 
 .shulgo-tab:hover,
@@ -297,7 +297,7 @@
 
 .shulgo-countdown {
   font-size: 0.8em;
-  color: #a9b3c2;
+  color: #eef2f8;
 }
 
 .shulgo-countdown-comfortable { color: #5fd39a; }
@@ -311,13 +311,13 @@
 
 .shulgo-row-subtitle {
   font-size: 0.85em;
-  color: #a9b3c2;
+  color: #eef2f8;
 }
 
 .shulgo-row-note {
   font-size: 0.82em;
   font-style: italic;
-  color: #8f9bad;
+  color: #eef2f8;
 }
 
 .shulgo-badge {
@@ -435,7 +435,7 @@
 .shulgo-notice-body,
 .shulgo-empty-body {
   font-size: 0.88em;
-  color: #a9b3c2;
+  color: #eef2f8;
 }
 
 .shulgo-primary-button {
@@ -466,7 +466,7 @@
 
 .shulgo-updated {
   font-size: 0.8em;
-  color: #bac4d3;
+  color: #eef2f8;
 }
 
 .shulgo-link-button,
@@ -490,7 +490,7 @@
 .shulgo-credit-button {
   font-size: 0.78em;
   padding-top: 4px;
-  color: #8f9bad;
+  color: #eef2f8;
 }
 
 /* ---- when ShulGo can't be reached --------------------------------------------------------- */
@@ -520,7 +520,7 @@
 
 .shulgo-offline-body {
   font-size: 0.82em;
-  color: #a9b3c2;
+  color: #eef2f8;
 }
 
 .shulgo-offline-retry {
@@ -604,13 +604,13 @@
 
 .shulgo-search-count {
   font-size: 0.8em;
-  color: #a9b3c2;
+  color: #eef2f8;
 }
 
 .shulgo-search-note {
   padding: 7px 9px;
   font-size: 0.85em;
-  color: #a9b3c2;
+  color: #eef2f8;
 }
 
 /* The clock noticed a journey. A question, not an assumption. */
@@ -638,7 +638,7 @@
 
 .shulgo-moved-body {
   font-size: 0.82em;
-  color: #c3cddc;
+  color: #eef2f8;
 }
 
 .shulgo-moved-change {
@@ -653,4 +653,78 @@
 .shulgo-moved-change:hover,
 .shulgo-moved-change:focus {
   background-color: #1d4b85;
+}
+
+/* ---- planning ahead: today, tomorrow, a day on the calendar ---------------------------------- */
+
+.shulgo-when-chips .shulgo-chip-active {
+  background-color: #f2b705;
+  border-color: #f2b705;
+  color: #231900;
+}
+
+.shulgo-calendar {
+  margin-bottom: 8px;
+  padding: 8px 10px 10px 10px;
+  border-radius: 13px;
+  background-color: rgba(28, 39, 64, 0.85);
+  border: 1px solid rgba(143, 179, 234, 0.26);
+}
+
+.shulgo-calendar-title {
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.shulgo-calendar-week {
+  spacing: 2px;
+}
+
+.shulgo-calendar-weekday {
+  padding: 4px 0;
+  font-size: 0.8em;
+  color: #ffd54f;
+}
+
+.shulgo-day {
+  padding: 4px 0;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  color: #ffffff;
+}
+
+.shulgo-day:hover,
+.shulgo-day:focus {
+  background-color: rgba(143, 179, 234, 0.24);
+}
+
+.shulgo-day-today {
+  border-color: #f2b705;
+}
+
+.shulgo-day-picked {
+  background-color: #f2b705;
+  color: #231900;
+  font-weight: 700;
+}
+
+/* Out of range: smaller and struck through, not faded. Faded text on navy can't be read. */
+.shulgo-day-off {
+  font-size: 0.82em;
+  text-decoration: line-through;
+}
+
+.shulgo-day-heading {
+  spacing: 8px;
+  padding: 2px 4px 7px 4px;
+}
+
+.shulgo-day-name {
+  font-weight: 700;
+  color: #ffd54f;
+}
+
+.shulgo-day-hebrew {
+  font-size: 0.88em;
+  color: #ffffff;
 }

@@ -29,6 +29,7 @@ const DEFAULTS = {
     seenTimezone: '',
     listLength: 8,
     openAtLogin: false,
+    askedToInstall: false,    // an AppImage run loose has offered, once, to install itself
 };
 
 export class Settings {

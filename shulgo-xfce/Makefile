@@ -58,10 +58,7 @@ check:
 # directory, which is not root's to delete on their behalf and not something a package manager
 # should touch: on a shared machine one `apt remove` would unlink everybody.
 #
-# That does leave the same gap the Electron widget had until today — removing the program leaves
-# the key behind, still listed as a live device on the person's ShulGo account. The desktop app now
-# answers that with "Remove ShulGo from this computer" in its own Settings; this widget has no such
-# thing yet, and should. Noted in docs/TODO.md rather than left to be rediscovered.
+# Somebody who wants those gone too has “Forget this computer…” in the widget's own Settings.
 uninstall:
 	rm -rf $(LIBDIR) $(DOCDIR)
 	rm -f $(BINDIR)/shulgo-xfce $(BINDIR)/shulgo-bar

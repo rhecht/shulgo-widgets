@@ -24,6 +24,9 @@ const TTL = {
 /** What we tell the caller when something went wrong and the server didn't say. */
 const FALLBACK = 'ShulGo couldn’t be reached.';
 
+/** A whole day somebody picked to plan for changes far more slowly than "the next two hours". */
+const DAY_TTL = 600;
+
 const seconds = () => Date.now() / 1000;
 
 export class ShulGoApi {
@@ -85,13 +88,19 @@ export class ShulGoApi {
 
     // ---- the endpoints the widget uses -------------------------------------------------------
 
-    /** Minyanim starting soon near a point, soonest first. */
-    next({ lat, lng, tefillah = 'next', windowMin = 120, mode = 'drive' }) {
-        const q = { lat, lng, window: windowMin, mode };
+    /**
+     * Minyanim near a point, soonest first: the ones starting within windowMin, or, with a date
+     * (Y-M-D, today to 30 days ahead), that whole day there — the rest of it, for today.
+     *
+     * A day's answer is remembered for ten minutes but never written down. In Brooklyn it is hundreds
+     * of minyanim, and the file is read whole every time the widget starts.
+     */
+    next({ lat, lng, tefillah = 'next', windowMin = 120, mode = 'drive', date = null }) {
+        const q = date ? { lat, lng, date, mode } : { lat, lng, window: windowMin, mode };
         if (tefillah && tefillah !== 'next')
             q.tefillah = tefillah;
 
-        return this._get('next', q);
+        return this._get('next', q, date ? { ttl: DAY_TTL, keep: false } : {});
     }
 
     /** Upcoming events within 50 miles (or everywhere, with no point). */
@@ -246,12 +255,13 @@ export class ShulGoApi {
      * @param {object} query
      * @param {object} [opts]
      * @param {boolean} [opts.fresh] ignore anything cached
+     * @param {number} [opts.ttl]    how long the answer stays good, when it isn't the path's usual
+     * @param {boolean} [opts.keep]  write a good answer down for offline use
      */
-    async _get(path, query, { fresh = false } = {}) {
+    async _get(path, query, { fresh = false, ttl = TTL[path] ?? 60, keep = true } = {}) {
         const url = this._url(path, query);
         const key = this._cacheKey(path, query);
         const now = seconds();
-        const ttl = TTL[path] ?? 60;
 
         if (!fresh) {
             const hit = this._cache.get(key);
@@ -284,7 +294,8 @@ export class ShulGoApi {
             // Only good answers are kept; an error should be retried, not remembered.
             if (value.ok) {
                 this._cache.set(key, { at: seconds(), value });
-                this._kept?.set(key, { data: value.data, meta: value.meta });
+                if (keep)
+                    this._kept?.set(key, { data: value.data, meta: value.meta });
 
                 return value;
             }

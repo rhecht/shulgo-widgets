@@ -10,10 +10,13 @@
  * all have.
  */
 
-import { minutesUntil, nowUnix, systemTimezone, todayIso, toUnix } from './format.js';
+import { canPick, minutesUntil, nowUnix, systemTimezone, todayIn, todayIso, toUnix } from './format.js';
 
 /** When requests keep failing, wait longer each time rather than hammering a network that isn't there. */
 const BACKOFF_CAP = 900; // 15 minutes
+
+/** How long a picked day is still what somebody meant, when they open the widget again. */
+const DAY_FORGOTTEN_AFTER = 600; // 10 minutes
 
 function warn(message, error) {
     try {
@@ -58,6 +61,8 @@ export class Store {
         this._refreshTimer = null;
         this._tickTimer = null;
         this._busy = false;
+        this._again = false;      // something changed while a refresh was out, so it needs another
+        this._dayPickedAt = 0;
         this._failures = 0;
         this._unwatchNetwork = network?.onChange?.((online) => this._networkChanged(online)) ?? null;
 
@@ -89,6 +94,11 @@ export class Store {
             // its time zone when it travels, which is a free and dependable hint that "near Toronto"
             // may no longer be what you want — and it needs no location service to notice.
             movedTimezone: null,
+
+            // A day somebody picked to plan for, beside the list above and never instead of it: the top
+            // bar goes on counting down to the next minyan while the panel shows next Tuesday.
+            // null | {date, loading, error: {code, message}|null, minyanim, calendar}
+            day: null,
         };
 
         this._noteTimezone();
@@ -122,6 +132,9 @@ export class Store {
         this._tickTimer = setInterval(() => {
             this._dropPast();
             this._noteTimezone();
+            // Midnight came and went: the day on show is yesterday.
+            if (this.state.day && this.state.day.date < this.today)
+                this.state.day = null;
             this._emit('tick');
         }, 30_000);
         this._scheduleRefresh();
@@ -196,9 +209,15 @@ export class Store {
      * @param {boolean} [opts.fresh] ignore anything cached, and ask the system for a new location fix
      */
     async refresh({ fresh = false } = {}) {
-        if (this._busy)
+        if (this._busy) {
+            // A setting changed while the last request was out. Dropping this would leave the old
+            // answer on show under the new choice, so ask once more when that one is back.
+            this._again = true;
+
             return;
+        }
         this._busy = true;
+        this._again = false;
         this.state.loading = true;
         this.state.needsKey = !this._api.hasKey;
         this._emit('changed');
@@ -288,6 +307,88 @@ export class Store {
             this.state.loading = false;
             this._emit('changed');
         }
+
+        if (this._again)
+            await this.refresh();
+        // The place, the tefillah or the way of getting there may be what changed. When none did, this
+        // is answered from memory.
+        else if (this.state.day)
+            await this._loadDay();
+    }
+
+    // ---- planning ahead ---------------------------------------------------------------------
+
+    /** What day it is where we're looking, which is not always what day it is here. */
+    get today() {
+        return todayIn(this.state.zmanimMeta?.timezone);
+    }
+
+    /**
+     * Show a whole day's minyanim: today, tomorrow, or a day up to a month ahead. null goes back to
+     * what's next from now.
+     */
+    async pickDay(date) {
+        if (!date || !canPick(date, this.today)) {
+            this.state.day = null;
+            this._emit('changed');
+
+            return;
+        }
+        this._dayPickedAt = nowUnix();
+        this.state.day = { date, loading: true, error: null, minyanim: [], calendar: null, asked: null };
+        this._emit('changed');
+        await this._loadDay();
+    }
+
+    /**
+     * The widget was opened. A day picked this morning is not what somebody glancing at it tonight is
+     * asking about, but one picked a minute ago, before following a link to a shul, still is.
+     */
+    opened() {
+        if (this.state.day && nowUnix() - this._dayPickedAt > DAY_FORGOTTEN_AFTER) {
+            this.state.day = null;
+            this._emit('changed');
+        }
+    }
+
+    async _loadDay() {
+        const { date } = this.state.day;
+        const place = this.state.place ?? await this._locator.resolve({});
+        if (!place || !this._api.hasKey || this.state.day?.date !== date)
+            return;
+
+        const asked = [date, place.lat, place.lng, this._config.tefillah, this._config.travelMode].join('|');
+        const before = this.state.day;
+        const day = before.asked === asked
+            ? { ...before, loading: true }
+            : { date, loading: true, error: null, minyanim: [], calendar: before.calendar, asked };
+        this.state.day = day;
+        this._emit('changed');
+
+        const point = { lat: place.lat, lng: place.lng };
+        const [minyanim, calendar] = await Promise.all([
+            this._api.next({ ...point, tefillah: this._config.tefillah, mode: this._config.travelMode, date }),
+            this._api.calendar({ ...point, month: date.slice(0, 7) }),
+        ]);
+        // Another day, or another tefillah, was picked while this was on its way.
+        if (this.state.day !== day)
+            return;
+
+        const rows = minyanim.ok && Array.isArray(minyanim.data) ? minyanim.data : null;
+        // An older ShulGo doesn't know &date= and answers with the next hour. Never show that as Tuesday.
+        const answersTheDay = minyanim.ok && minyanim.meta?.date === date;
+        this.state.day = {
+            ...day,
+            loading: false,
+            minyanim: rows && answersTheDay ? rows : day.minyanim,
+            error: answersTheDay ? null : {
+                code: minyanim.ok ? 'no_date' : minyanim.code,
+                message: minyanim.ok ? 'ShulGo couldn’t look that day up.' : minyanim.message,
+            },
+            calendar: calendar.ok ? (calendar.data || []).find((d) => d.date === date) ?? null : day.calendar,
+        };
+        this._dropPast();
+        this._emit('changed');
     }
 
     /**
@@ -319,13 +420,16 @@ export class Store {
     /** Minyanim that have already started drop off the list as the minutes pass. */
     _dropPast() {
         const now = nowUnix();
-        const keep = this.state.minyanim.filter((m) => {
+        const ahead = (rows) => rows.filter((m) => {
             const at = toUnix(m.starts_at);
 
             return at === null || at > now - 60;
         });
+        const keep = ahead(this.state.minyanim);
         if (keep.length !== this.state.minyanim.length)
             this.state.minyanim = keep;
+        if (this.state.day)
+            this.state.day.minyanim = ahead(this.state.day.minyanim);
     }
 
     // ---- what the widget asks for -----------------------------------------------------------

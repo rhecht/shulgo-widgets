@@ -1258,6 +1258,29 @@
         "2026-13-45",
         1763000000
       ]
-    ]
+    ],
+    ["dayLabel", [{"__daysFromToday": 0}, {"__daysFromToday": 0}]],
+    ["dayLabel", [{"__daysFromToday": 1}, {"__daysFromToday": 0}]],
+    ["dayLabel", [{"__daysFromToday": 2}, {"__daysFromToday": 0}]],
+    ["dayLabel", [{"__daysFromToday": 9}, {"__daysFromToday": 0}]],
+    ["dayLabel", [{"__daysFromToday": 30}, {"__daysFromToday": 0}]],
+    ["dayLabel", ["", {"__daysFromToday": 0}]],
+    ["addDays", ["2026-10-31", 1]],
+    ["addDays", ["2026-11-01", 1]],
+    ["addDays", ["2027-03-13", 2]],
+    ["addDays", ["2026-12-31", 1]],
+    ["addDays", ["2028-02-28", 1]],
+    ["canPick", [{"__daysFromToday": -1}, {"__daysFromToday": 0}]],
+    ["canPick", [{"__daysFromToday": 0}, {"__daysFromToday": 0}]],
+    ["canPick", [{"__daysFromToday": 1}, {"__daysFromToday": 0}]],
+    ["canPick", [{"__daysFromToday": 30}, {"__daysFromToday": 0}]],
+    ["canPick", [{"__daysFromToday": 31}, {"__daysFromToday": 0}]],
+    ["canPick", ["", {"__daysFromToday": 0}]],
+    ["canPick", ["soon", {"__daysFromToday": 0}]],
+    ["nothingOn", [{"__daysFromToday": 0}, {"__daysFromToday": 0}, "next"]],
+    ["nothingOn", [{"__daysFromToday": 0}, {"__daysFromToday": 0}, "maariv"]],
+    ["nothingOn", [{"__daysFromToday": 1}, {"__daysFromToday": 0}, "mincha"]],
+    ["nothingOn", [{"__daysFromToday": 4}, {"__daysFromToday": 0}, "next"]],
+    ["nothingOn", [{"__daysFromToday": 4}, {"__daysFromToday": 0}, "shacharis"]]
   ]
 }

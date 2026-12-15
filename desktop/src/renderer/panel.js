@@ -43,6 +43,9 @@ const el = {
 let state = null;
 let tab = 'minyanim';
 
+/** The month the calendar is open at (Y-M), or null while it is shut. */
+let calendarAt = null;
+
 /** A little pill beside a row's title. Built as a node, never as a string of HTML: "Women" and the rest
  * come from the API, and the same ampersand that trips Pango on the Linux build would be markup here. */
 function badge(text, kind) {
@@ -89,10 +92,14 @@ async function runSearch() {
     if (typed.length < 2)
         return;
 
-    const matches = await window.shulgo.searchPlaces(typed);
+    const { matches, code } = await window.shulgo.searchPlaces(typed);
+    if (el.searchInput.value.trim() !== typed)
+        return; // they went on typing; a later answer is on its way
+    el.searchResults.replaceChildren();
     if (!matches.length) {
-        el.searchResults.append(node('div', 'search-note',
-            `ShulGo doesn’t know “${typed}”. Try a city with its state or country, or a zip.`));
+        el.searchResults.append(node('div', 'search-note', code
+            ? 'ShulGo couldn’t look that up just now. Try again in a moment.'
+            : `ShulGo doesn’t know “${typed}”. Try a city with its state or country, or a zip.`));
 
         return;
     }
@@ -156,7 +163,8 @@ function rowButton({ link, headline, children, directions }) {
 function minyanRow(m) {
     const when = node('div', 'when');
     when.append(node('div', 'time', m.displayTime ?? ''));
-    when.append(node('div', `countdown urgency-${m.urgency}`, m.countdown));
+    if (m.countdown)
+        when.append(node('div', `countdown urgency-${m.urgency}`, m.countdown));
 
     const body = node('div', 'body');
     const title = node('div', 'title', m.tefillah);
@@ -175,7 +183,7 @@ function minyanRow(m) {
         link: m.link,
         headline: m.isHeadline,
         directions: m.directions,
-        children: [node('span', `dot ${m.urgency}`), when, body],
+        children: m.urgency === 'planned' ? [when, body] : [node('span', `dot ${m.urgency}`), when, body],
     });
 }
 
@@ -379,15 +387,131 @@ function render() {
         renderZmanim();
 }
 
+/** Now, today, tomorrow, or a day off the calendar. */
+function whenChips() {
+    const { day, days } = state;
+    const other = day && day.date !== days.today && day.date !== days.tomorrow;
+    const chips = node('div', 'chips when-chips');
+    const add = (label, pressed, onClick) => {
+        const button = node('button', null, label);
+        button.setAttribute('aria-pressed', String(pressed));
+        button.addEventListener('click', onClick);
+        chips.append(button);
+
+        return button;
+    };
+    const go = (date) => () => {
+        calendarAt = null;
+        window.shulgo.pickDay(date);
+        render();
+    };
+    add('From now', !day, go(null));
+    add('Today', day?.date === days.today, go(days.today));
+    add('Tomorrow', day?.date === days.tomorrow, go(days.tomorrow));
+    const pick = add(other ? day.label : 'Pick a day', Boolean(other), () => {
+        calendarAt = calendarAt ? null : (day?.date ?? days.today).slice(0, 7);
+        render();
+    });
+    pick.classList.add('pick');
+    pick.setAttribute('aria-expanded', String(Boolean(calendarAt)));
+
+    return chips;
+}
+
+/** The calendar itself: a month at a time, with only the days ShulGo can answer for left pressable. */
+function calendar() {
+    const month = state.months[calendarAt] ?? state.months[state.days.today.slice(0, 7)];
+    const box = node('div', 'calendar');
+
+    const head = node('div', 'calendar-head');
+    const turn = (to, label, sign) => {
+        const button = node('button', 'icon-button', sign);
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.disabled = !to;
+        button.addEventListener('click', () => {
+            calendarAt = to;
+            render();
+        });
+
+        return button;
+    };
+    head.append(turn(month.previous, 'The month before', '‹'), node('div', 'calendar-title', month.title),
+        turn(month.next, 'The month after', '›'));
+    box.append(head);
+
+    const grid = node('div', 'calendar-grid');
+    for (const name of ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Shab'])
+        grid.append(node('div', 'calendar-weekday', name));
+    for (const cell of month.weeks.flat()) {
+        if (!cell) {
+            grid.append(node('span'));
+            continue;
+        }
+        const button = node('button', cell.isToday ? 'today' : null, String(cell.day));
+        button.disabled = !cell.pickable;
+        button.setAttribute('aria-pressed', String(state.day?.date === cell.date));
+        button.setAttribute('aria-label', cell.date);
+        button.addEventListener('click', () => {
+            calendarAt = null;
+            window.shulgo.pickDay(cell.date);
+        });
+        grid.append(button);
+    }
+    box.append(grid);
+
+    return box;
+}
+
+/** A whole day's minyanim, in the order they start. */
+function renderDay(day) {
+    const heading = node('div', 'day-heading');
+    heading.append(node('span', 'day-name', day.label));
+    if (day.hebrewLine)
+        heading.append(node('span', 'day-hebrew', day.hebrewLine));
+    el.content.append(heading);
+
+    for (const m of day.minyanim)
+        el.content.append(minyanRow(m));
+
+    if (day.loading && !day.minyanim.length) {
+        el.content.append(node('div', 'looking', 'Looking…'));
+    } else if (day.error) {
+        el.content.append(notice({
+            title: 'ShulGo couldn’t answer',
+            body: day.error.message,
+            actionLabel: 'Try again',
+            onAction: () => window.shulgo.pickDay(day.date),
+            error: true,
+        }));
+    } else if (!day.minyanim.length) {
+        el.content.append(notice({ title: day.empty, body: 'Try a different tefillah, or another day.' }));
+    } else {
+        el.content.append(moreButton(day.total > day.minyanim.length
+            ? `${day.total - day.minyanim.length} more on ShulGo` : 'This day on ShulGo', day.link));
+    }
+}
+
 function renderMinyanim() {
+    el.content.append(whenChips());
+    if (calendarAt)
+        el.content.append(calendar());
+
     const chips = node('div', 'chips');
     for (const t of TEFILLOS) {
-        const button = node('button', null, t.label);
+        // "Next" is what's next from now. On a picked day the same choice means all of them.
+        const button = node('button', null, t.id === 'next' && state.day ? 'All' : t.label);
         button.setAttribute('aria-pressed', String(state.settings.tefillah === t.id));
         button.addEventListener('click', () => window.shulgo.set({ tefillah: t.id }));
         chips.append(button);
     }
     el.content.append(chips);
+
+    if (state.day) {
+        renderDay(state.day);
+
+        return;
+    }
 
     if (state.error) {
         el.content.append(notice({
@@ -401,10 +525,16 @@ function renderMinyanim() {
         return;
     }
 
+    if (!state.minyanim.length && state.loading && !state.updatedAt) {
+        el.content.append(node('div', 'looking', 'Looking…'));
+
+        return;
+    }
+
     if (!state.minyanim.length) {
         el.content.append(notice({
             title: `Nothing in the next ${state.settings.windowMinutes} minutes`,
-            body: 'Try looking further ahead, or a different tefillah.',
+            body: 'Try Today or Tomorrow above, or a different tefillah.',
         }));
 
         return;
@@ -534,6 +664,12 @@ document.addEventListener('keydown', (event) => {
 
             return;
         }
+        if (calendarAt) {
+            calendarAt = null;
+            render();
+
+            return;
+        }
         window.shulgo.hidePanel();
     }
     if (event.key === 'r' && (event.metaKey || event.ctrlKey))
@@ -550,6 +686,13 @@ tellMain();
 window.shulgo.onState((next) => {
     state = next;
     tab = TABS.some((t) => t.id === tab) ? tab : 'minyanim';
+    render();
+});
+
+// "Find a minyan" from the icon's own menu.
+window.shulgo.onFind((which) => {
+    tab = 'minyanim';
+    calendarAt = which === 'pick' && state ? state.days.today.slice(0, 7) : null;
     render();
 });
 

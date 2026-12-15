@@ -23,12 +23,16 @@ import { hostname } from 'node:os';
 
 import { makeTransport } from './transport.js';
 import { Linking, words, DONE, EXPIRED, OFFLINE, PENDING } from '../../shulgo-core/link.js';
+import { handOver, installAppImage, isLooseAppImage, setAutostart, uninstallPlan } from './install.js';
 import { Locator } from './location.js';
 import { makeNetwork, makeStorage } from './offline.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
 const rendererDir = join(root, 'src', 'renderer');
+
+/** What this computer is called on the account's list of devices. */
+const SYSTEM = { darwin: 'Mac', win32: 'Windows' }[process.platform] ?? 'Linux';
 
 const PANEL_WIDTH = 420;
 const PANEL_HEIGHT = 560;
@@ -47,6 +51,7 @@ let tray = null;
 let panel = null;
 let settingsWindow = null;
 let quitting = false;
+let removed = false; // ShulGo has just been taken off this computer: write nothing more to it
 
 // Whether the panel is up. Tracked here rather than asked of Electron, because on Linux the answer
 // is wrong: the panel is created with show:false, but its xdg_toplevel exists from that moment and
@@ -170,14 +175,31 @@ function contextMenu() {
         // First, and on Linux the only way in: where an app indicator is used Electron ignores the click
         // event, so for some panels this menu is the whole of what a click on the icon can reach.
         { label: 'Open ShulGo', click: () => showPanel() },
+        {
+            label: 'Find a minyan',
+            submenu: [
+                { label: 'Today', click: () => findOn('today') },
+                { label: 'Tomorrow', click: () => findOn('tomorrow') },
+                { label: 'Pick a day…', click: () => findOn('pick') },
+            ],
+        },
         { type: 'separator' },
         { label: 'Refresh', click: () => store.refresh({ fresh: true }) },
         { label: 'Settings…', accelerator: mac ? 'Command+,' : undefined, click: () => openSettings() },
         { type: 'separator' },
         { label: 'Open shulgo.com', click: () => shell.openExternal(api.siteUrl) },
         { type: 'separator' },
+        { label: 'Remove ShulGo from this computer…', click: () => removeEverything() },
         { label: 'Quit ShulGo', accelerator: mac ? 'Command+Q' : undefined, click: () => { quitting = true; app.quit(); } },
     ]);
+}
+
+/** "Find a minyan" from the icon's own menu: the panel, on the day asked for. */
+function findOn(which) {
+    showPanel();
+    panel.webContents.send('shulgo:find', which);
+    if (which !== 'pick')
+        store.pickDay(F.pickableDays(store.today)[which]);
 }
 
 // ---- the panel ---------------------------------------------------------------------------------
@@ -255,6 +277,7 @@ function showPanel() {
     panel.focus();
     panelUp = true;
     warmUp();
+    store.opened();
     sendState();
     if (store.stale)
         store.refresh();
@@ -360,11 +383,40 @@ function openSettings() {
 
 // ---- talking to the renderers --------------------------------------------------------------------
 
+/** A whole day is worth scrolling through; hundreds of rows in Brooklyn are not. The rest are a click away. */
+const DAY_ROWS = 60;
+
+/** Every month the calendar can turn to, laid out: two of them, or three around a short February. */
+function monthsBetween(first, last) {
+    const months = {};
+    for (let month = first.slice(0, 7); month; month = months[month].next)
+        months[month] = F.monthGrid(month, first);
+
+    return months;
+}
+
 /** Everything a view needs, in one object. The key is never part of it. */
 function viewState() {
     const s = store.state;
     const mode = settings.get('travelMode');
     const headline = store.headline;
+    const today = store.today;
+    const days = F.pickableDays(today);
+
+    /** One minyan, as a row to draw. `planned` is one in a picked day's list. */
+    const minyanRow = (m, planned = false) => ({
+        kind: m.kind,
+        tefillah: F.tefillahLabel(m.tefillah),
+        displayTime: m.display_time,
+        countdown: planned ? F.plannedCountdown(m) : F.countdown(F.minutesUntil(m.starts_at)),
+        // Nobody has tried to work out whether you can get to next Tuesday in time.
+        urgency: planned && m.can_make_it !== false ? 'planned' : F.urgency(m),
+        subtitle: F.minyanSubtitle(m, mode),
+        note: F.minyanNote(m),
+        isHeadline: !planned && m === headline,
+        link: m.shul?.url ?? (m.shul?.slug ? `${api.siteUrl}/shul/${m.shul.slug}` : null),
+        directions: F.mapsUri(F.minyanDestination(m)),
+    });
 
     return {
         settings: { ...settings.all, hasKey: Boolean(settings.apiKey), keyFilePath: settings.keyFilePath },
@@ -401,19 +453,22 @@ function viewState() {
                 ? `${m.lat},${m.lng}`
                 : [m.address, m.city].filter(Boolean).join(', ')),
         })),
-        minyanim: s.minyanim.map((m) => ({
-            kind: m.kind,
-            tefillah: F.tefillahLabel(m.tefillah),
-            displayTime: m.display_time,
-            countdown: F.countdown(F.minutesUntil(m.starts_at)),
-            urgency: F.urgency(m),
-            subtitle: F.minyanSubtitle(m, mode),
-            note: F.minyanNote(m),
-            isHeadline: m === headline,
-            link: m.shul?.url ?? (m.shul?.slug ? `${api.siteUrl}/shul/${m.shul.slug}` : null),
-            directions: F.mapsUri(F.minyanDestination(m)),
-        })),
+        minyanim: s.minyanim.map((m) => minyanRow(m)),
         total: s.minyanim.length,
+        // Planning ahead: the days that can be picked, and the one that is.
+        days,
+        months: monthsBetween(today, days.max),
+        day: s.day && {
+            date: s.day.date,
+            label: F.dayLabel(s.day.date, today),
+            hebrewLine: F.hebrewDayLine(s.day.calendar),
+            loading: s.day.loading,
+            error: s.day.error,
+            empty: F.nothingOn(s.day.date, today, settings.get('tefillah')),
+            minyanim: s.day.minyanim.slice(0, DAY_ROWS).map((m) => minyanRow(m, true)),
+            total: s.day.minyanim.length,
+            link: `${api.siteUrl}/next?d=${s.day.date}&t=${settings.get('tefillah')}`,
+        },
         // When what's shown came out of the cache, the footer says when it was taken, not when we
         // last tried — "Updated just now" over an hours-old list is the one lie the panel must not tell.
         updatedLabel: s.stale ? F.takenAt(s.staleSince) : F.updatedAgo(s.updatedAt),
@@ -432,12 +487,15 @@ function sendState() {
 function registerIpc() {
     ipcMain.handle('shulgo:getState', () => viewState());
     ipcMain.handle('shulgo:refresh', () => store.refresh({ fresh: true }));
+    ipcMain.handle('shulgo:pickDay', (_event, date) => store.pickDay(date ? String(date) : null));
     ipcMain.handle('shulgo:openExternal', (_event, url) => {
         if (typeof url === 'string' && /^https?:\/\//.test(url))
             shell.openExternal(url);
     });
     ipcMain.handle('shulgo:openSettings', () => openSettings());
-    ipcMain.handle('shulgo:hidePanel', () => panel?.hide());
+    // hidePanel(), not panel.hide(): the second left our own idea of what is on screen behind, so after
+    // following a link out of the panel the next click on the icon did nothing.
+    ipcMain.handle('shulgo:hidePanel', () => hidePanel());
     ipcMain.handle('shulgo:network', (_event, online) => network.report(Boolean(online)));
     ipcMain.handle('shulgo:settleTimezone', () => store.settleTimezone());
     ipcMain.handle('shulgo:quit', () => {
@@ -448,7 +506,7 @@ function registerIpc() {
     ipcMain.handle('shulgo:set', (_event, changes) => {
         const moved = settings.set(changes ?? {});
         if (moved.includes('openAtLogin'))
-            app.setLoginItemSettings({ openAtLogin: settings.get('openAtLogin') });
+            openAtLogin(settings.get('openAtLogin'));
 
         return viewState();
     });
@@ -487,7 +545,7 @@ function registerIpc() {
         if (network.isOnline() === false)
             return { ok: false, message: OFFLINE };
 
-        const started = await api.deviceStart('ShulGo for Mac', hostname());
+        const started = await api.deviceStart(`ShulGo for ${SYSTEM}`, hostname());
         if (!started.ok)
             return { ok: false, message: started.message };
 
@@ -538,87 +596,7 @@ function registerIpc() {
         return { ok: true };
     });
 
-    // "Remove ShulGo from this computer". Asked for in the main process rather than the renderer,
-    // and confirmed in a real dialog, because a page cannot be allowed to delete somebody's key on
-    // its own say-so.
-    //
-    // What an uninstaller cannot reach is the point of this. Add or Remove Programs, apt remove and
-    // dragging the app to the Trash all take away the program and leave userData behind: the chosen
-    // place, the settings, and the key that links this computer — which goes on being listed as a
-    // live device on the person's ShulGo account until somebody unlinks it. This removes all three,
-    // and opens the page where the key can be unlinked, because only the person signed in can do
-    // that and no uninstaller ever could.
-    ipcMain.handle('shulgo:removeEverything', async () => {
-        const mac = process.platform === 'darwin';
-        const hadKey = Boolean(settings.apiKey);
-        const asking = {
-            type: 'warning',
-            buttons: ['Remove', 'Cancel'],
-            defaultId: 1,
-            cancelId: 1,
-            title: 'Remove ShulGo from this computer',
-            message: 'Remove ShulGo from this computer?',
-            detail: [
-                'This deletes the place you chose, your settings, and the key that links this',
-                'computer to your ShulGo account. It stops ShulGo opening when you log in, and',
-                'then quits.',
-                '',
-                hadKey
-                    ? 'Your ShulGo account and everything in it stay as they are. The page for'
-                        + ' unlinking this computer will open in your browser.'
-                    : 'Your ShulGo account and everything in it stay as they are.',
-            ].join(' ').replace(/ {2,}/g, ' '),
-            checkboxLabel: mac ? 'Also move ShulGo to the Trash' : undefined,
-            checkboxChecked: false,
-            noLink: true,
-        };
-
-        // Two calls rather than one with `settingsWindow ?? undefined`: showMessageBox takes either
-        // (window, options) or (options), and there is no overload where the window is undefined.
-        // Passing it that way would have thrown whenever the Settings window happened to be shut,
-        // which is to say whenever somebody reached this from the tray.
-        const answer = settingsWindow
-            ? await dialog.showMessageBox(settingsWindow, asking)
-            : await dialog.showMessageBox(asking);
-
-        if (answer.response !== 0) {
-            return { ok: false };
-        }
-
-        quitting = true;
-        app.setLoginItemSettings({ openAtLogin: false });
-
-        // Opened before anything is deleted: afterwards there is no key to tell them which computer
-        // in that list is this one.
-        if (hadKey) {
-            shell.openExternal(`${api.siteUrl}/account/devices`);
-        }
-
-        try {
-            rmSync(app.getPath('userData'), { recursive: true, force: true });
-        } catch {
-            // Nothing useful to do, and nothing to warn about: the files are the person's own and
-            // the program is about to stop. Quitting with the key still on disk is the one thing
-            // worth avoiding, and unlinking it on the page above is what actually revokes it.
-        }
-
-        // app.isPackaged, because in a checkout the executable three levels up is
-        // node_modules/electron/dist/Electron.app — pressing this while developing would put the
-        // Electron install in the Trash and leave somebody wondering why npm run dev stopped.
-        if (mac && answer.checkboxChecked && app.isPackaged) {
-            // ShulGo.app, three levels above the executable inside it.
-            const bundle = join(app.getPath('exe'), '..', '..', '..');
-            try {
-                await shell.trashItem(bundle);
-            } catch {
-                shell.showItemInFolder(bundle);
-            }
-        }
-
-        app.quit();
-
-        return { ok: true };
-    });
+    ipcMain.handle('shulgo:removeEverything', () => removeEverything());
 
     ipcMain.handle('shulgo:setKey', async (_event, key, { remove = false } = {}) => {
         const clean = String(key ?? '').trim();
@@ -659,6 +637,151 @@ function registerIpc() {
     });
 }
 
+// ---- taking it off again ------------------------------------------------------------------------
+
+// "Remove ShulGo from this computer". Asked for in the main process rather than the renderer,
+// and confirmed in a real dialog, because a page cannot be allowed to delete somebody's key on
+// its own say-so.
+//
+// What an uninstaller cannot reach is the point of this. Add or Remove Programs, apt remove and
+// dragging the app to the Trash all take away the program and leave userData behind: the chosen
+// place, the settings, and the key that links this computer — which goes on being listed as a
+// live device on the person's ShulGo account until somebody unlinks it. This removes all three,
+// and opens the page where the key can be unlinked, because only the person signed in can do
+// that and no uninstaller ever could.
+async function removeEverything() {
+    // app.isPackaged, because in a checkout the program is node_modules/electron, and pressing this while
+    // developing would put the Electron install in the Trash and leave somebody wondering why npm run
+    // dev stopped.
+    const plan = app.isPackaged ? uninstallPlan({ exe: app.getPath('exe') }) : null;
+    const hadKey = Boolean(settings.apiKey);
+    const asking = {
+        type: 'warning',
+        buttons: ['Remove', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Remove ShulGo from this computer',
+        message: 'Remove ShulGo from this computer?',
+        detail: [
+            'This deletes the place you chose, your settings, and the key that links this',
+            'computer to your ShulGo account, and stops ShulGo opening when you log in.',
+            hadKey
+                ? 'Your ShulGo account and everything in it stay as they are. The page for'
+                    + ' unlinking this computer will open in your browser.'
+                : 'Your ShulGo account and everything in it stay as they are.',
+        ].join(' ').replace(/ {2,}/g, ' '),
+        checkboxLabel: plan ? 'Uninstall the program too' : undefined,
+        checkboxChecked: Boolean(plan),
+        noLink: true,
+    };
+
+    // Two calls rather than one with `settingsWindow ?? undefined`: showMessageBox takes either
+    // (window, options) or (options), and there is no overload where the window is undefined.
+    // Passing it that way would have thrown whenever the Settings window happened to be shut,
+    // which is to say whenever somebody reached this from the tray.
+    const answer = settingsWindow
+        ? await dialog.showMessageBox(settingsWindow, asking)
+        : await dialog.showMessageBox(asking);
+
+    if (answer.response !== 0) {
+        return { ok: false };
+    }
+
+    quitting = true;
+    removed = true;
+    openAtLogin(false);
+
+    // Opened before anything is deleted: afterwards there is no key to tell them which computer
+    // in that list is this one.
+    if (hadKey) {
+        shell.openExternal(`${api.siteUrl}/account/devices`);
+    }
+
+    try {
+        rmSync(app.getPath('userData'), { recursive: true, force: true });
+    } catch {
+        // Nothing useful to do, and nothing to warn about: the files are the person's own and
+        // the program is about to stop. Quitting with the key still on disk is the one thing
+        // worth avoiding, and unlinking it on the page above is what actually revokes it.
+    }
+
+    if (plan && answer.checkboxChecked)
+        await carryOut(plan);
+
+    app.quit();
+
+    return { ok: true };
+}
+
+/** The program itself, by whichever way it came. See uninstallPlan. */
+async function carryOut(plan) {
+    if (plan.kind === 'files') {
+        for (const path of plan.paths)
+            rmSync(path, { force: true });
+    } else if (plan.kind === 'trash') {
+        try {
+            await shell.trashItem(plan.path);
+        } catch {
+            shell.showItemInFolder(plan.path);
+        }
+    } else if (plan.kind === 'show') {
+        // A portable .exe can't be deleted while it is running, and it is running.
+        shell.showItemInFolder(plan.path);
+    } else if (plan.command) {
+        handOver(plan.command, plan.args);
+    } else {
+        await dialog.showMessageBox({
+            type: 'info',
+            message: 'One step left',
+            detail: `Your settings are gone. To take the program off as well, run this in a terminal:\n\n${plan.say}`,
+        });
+    }
+}
+
+// ---- being a program ------------------------------------------------------------------------------
+
+function openAtLogin(on) {
+    // Electron's own call is for Mac and Windows; on Linux it does nothing and doesn't say so.
+    if (process.platform === 'linux')
+        setAutostart(on, process.env.APPIMAGE || app.getPath('exe'));
+    else
+        app.setLoginItemSettings({ openAtLogin: on });
+}
+
+/**
+ * An AppImage run straight from the Downloads folder: offer to install it, once. Saying no is
+ * remembered, and it goes on working from wherever it is.
+ */
+async function offerToInstall() {
+    if (!isLooseAppImage() || settings.get('askedToInstall'))
+        return;
+    const answer = await dialog.showMessageBox({
+        type: 'question',
+        buttons: ['Install', 'Just run it'],
+        defaultId: 0,
+        cancelId: 1,
+        title: 'Install ShulGo',
+        message: 'Install ShulGo on this computer?',
+        detail: 'It goes into your applications menu, with a way to uninstall it. No password is needed, and '
+            + 'you can delete the file you downloaded afterwards.',
+        noLink: true,
+    });
+    settings.set({ askedToInstall: true });
+    if (answer.response !== 0)
+        return;
+    try {
+        const program = installAppImage(process.env.APPIMAGE, join(root, 'assets', 'icons', '256x256.png'));
+        if (settings.get('openAtLogin'))
+            setAutostart(true, program);
+    } catch (e) {
+        await dialog.showMessageBox({
+            type: 'error',
+            message: 'ShulGo couldn’t be installed',
+            detail: `${e.message}\n\nIt will go on running from the file you downloaded.`,
+        });
+    }
+}
+
 // ---- starting up ----------------------------------------------------------------------------------
 
 function start() {
@@ -680,7 +803,8 @@ function start() {
     store.connect(() => {
         updateTray();
         sendState();
-        cache.save();
+        if (!removed)
+            cache.save();
     });
 
     settings.watch((moved) => {
@@ -719,12 +843,16 @@ if (process.platform === 'darwin')
 if (!app.requestSingleInstanceLock()) {
     app.quit();
 } else {
-    app.on('second-instance', () => togglePanel());
+    // Started again from the applications menu: show the panel. "Uninstall ShulGo" there comes this way too.
+    app.on('second-instance', (_event, argv) => (argv.includes('--remove') ? removeEverything() : showPanel()));
 
     app.whenReady().then(() => {
         start();
-        if (process.argv.includes('--show'))
-            togglePanel();
+        if (process.argv.includes('--remove'))
+            removeEverything();
+        else if (process.argv.includes('--show'))
+            showPanel();
+        offerToInstall();
     });
 
     app.on('window-all-closed', (event) => {
@@ -736,6 +864,7 @@ if (!app.requestSingleInstanceLock()) {
     app.on('before-quit', () => {
         quitting = true;
         store?.destroy();
-        cache?.save();
+        if (!removed)
+            cache?.save();
     });
 }

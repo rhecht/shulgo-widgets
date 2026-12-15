@@ -67,6 +67,9 @@ const TEFILLAH_CHIPS = [
     { id: 'maariv', label: 'Maariv' },
 ];
 
+/** A whole day is worth scrolling through; hundreds of rows in Brooklyn would hold up the whole Shell. */
+const DAY_ROWS = 40;
+
 /** St.ScrollView took its child through add_actor() in GNOME 45 and set_child() from 46 on. */
 function setScrollChild(scroll, child) {
     if (typeof scroll.set_child === 'function')
@@ -107,6 +110,7 @@ class ShulGoIndicator extends PanelMenu.Button {
         this._config = extension.config;
         this._store = extension.store;
         this._tab = this._config.lastTab;
+        this._calendarAt = null; // the month the calendar is open at (Y-M), or null while it is shut
 
         this.add_style_class_name('shulgo-indicator');
 
@@ -141,7 +145,10 @@ class ShulGoIndicator extends PanelMenu.Button {
         });
 
         this.menu.connect('open-state-changed', (_menu, isOpen) => {
-            if (isOpen && this._store.stale)
+            if (!isOpen)
+                return;
+            this._store.opened();
+            if (this._store.stale)
                 this._store.refresh();
         });
 
@@ -493,9 +500,9 @@ class ShulGoIndicator extends PanelMenu.Button {
 
         if (state.needsKey) {
             this._content.add_child(this._notice(
-                'Add your ShulGo API key',
-                'Ask your ShulGo administrator for one. Settings has the box to paste it into.',
-                'Open Settings', () => {
+                'This computer isn’t linked yet',
+                'Linking shows a short code to approve on your phone — nothing long to copy.',
+                'Link this computer…', () => {
                     this.menu.close();
                     this._extension.openPreferences();
                 }));
@@ -535,14 +542,146 @@ class ShulGoIndicator extends PanelMenu.Button {
             this._renderZmanim();
     }
 
+    /** A row of small round buttons. Each is [label, pressed, what to do]. */
+    _chips(list, extraClass = '') {
+        const row = new St.BoxLayout({ style_class: `shulgo-chips ${extraClass}`.trim(), x_expand: true });
+        for (const [label, pressed, onClick] of list) {
+            const button = new St.Button({
+                label,
+                style_class: `shulgo-chip${pressed ? ' shulgo-chip-active' : ''}`,
+                can_focus: true,
+            });
+            button.connect('clicked', onClick);
+            row.add_child(button);
+        }
+
+        return row;
+    }
+
+    /** Now, today, tomorrow, or a day off the calendar. */
+    _whenChips() {
+        const { day } = this._store.state;
+        const { today, tomorrow } = F.pickableDays(this._store.today);
+        const other = day && day.date !== today && day.date !== tomorrow;
+        const go = (date) => () => {
+            this._calendarAt = null;
+            this._store.pickDay(date).catch((e) => logError(e, 'ShulGo: could not look that day up'));
+        };
+
+        return this._chips([
+            ['From now', !day, go(null)],
+            ['Today', day?.date === today, go(today)],
+            ['Tomorrow', day?.date === tomorrow, go(tomorrow)],
+            [other ? F.dayLabel(day.date, today) : 'Pick a day', Boolean(other), () => {
+                this._calendarAt = this._calendarAt ? null : (day?.date ?? today).slice(0, 7);
+                this._renderContent();
+            }],
+        ], 'shulgo-when-chips');
+    }
+
+    /** One month, with only the days ShulGo can answer for left pressable. */
+    _calendar() {
+        const today = this._store.today;
+        const month = F.monthGrid(this._calendarAt, today);
+        const box = new St.BoxLayout({ ...VERTICAL, style_class: 'shulgo-calendar', x_expand: true });
+
+        const turn = (to, icon, label) => {
+            const button = iconButton(icon, label, () => {
+                this._calendarAt = to;
+                this._renderContent();
+            });
+            button.reactive = Boolean(to);
+            button.opacity = to ? 255 : 0;
+
+            return button;
+        };
+        const head = new St.BoxLayout({ x_expand: true });
+        head.add_child(turn(month.previous, 'go-previous-symbolic', 'The month before'));
+        head.add_child(new St.Label({
+            text: month.title,
+            style_class: 'shulgo-calendar-title',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        head.add_child(turn(month.next, 'go-next-symbolic', 'The month after'));
+        box.add_child(head);
+
+        const line = (cells) => {
+            const row = new St.BoxLayout({ x_expand: true, style_class: 'shulgo-calendar-week' });
+            row.layout_manager.homogeneous = true;
+            for (const cell of cells)
+                row.add_child(cell);
+            box.add_child(row);
+        };
+        line(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Shab'].map((name) => new St.Label({
+            text: name, style_class: 'shulgo-calendar-weekday', x_expand: true, x_align: Clutter.ActorAlign.CENTER,
+        })));
+        for (const week of month.weeks) {
+            line(week.map((cell) => {
+                if (!cell)
+                    return new St.Widget({ x_expand: true });
+                const picked = this._store.state.day?.date === cell.date;
+                const button = new St.Button({
+                    label: String(cell.day),
+                    style_class: ['shulgo-day', cell.isToday ? 'shulgo-day-today' : '', picked ? 'shulgo-day-picked' : '',
+                        cell.pickable ? '' : 'shulgo-day-off'].filter(Boolean).join(' '),
+                    can_focus: cell.pickable,
+                    reactive: cell.pickable,
+                    x_expand: true,
+                    accessible_name: cell.date,
+                });
+                button.connect('clicked', () => {
+                    this._calendarAt = null;
+                    this._store.pickDay(cell.date).catch((e) => logError(e, 'ShulGo: could not look that day up'));
+                });
+
+                return button;
+            }));
+        }
+
+        return box;
+    }
+
+    /** A whole day's minyanim, in the order they start. */
+    _renderDay(day) {
+        const today = this._store.today;
+        const heading = new St.BoxLayout({ style_class: 'shulgo-day-heading', x_expand: true });
+        heading.add_child(new St.Label({ text: F.dayLabel(day.date, today), style_class: 'shulgo-day-name' }));
+        heading.add_child(new St.Label({
+            text: F.hebrewDayLine(day.calendar), style_class: 'shulgo-day-hebrew', y_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._content.add_child(heading);
+
+        const rows = day.minyanim.slice(0, DAY_ROWS);
+        rows.forEach((item) => this._content.add_child(this._minyanRow(item, false, true)));
+
+        if (day.loading && !rows.length) {
+            this._content.add_child(this._empty('Looking…', ''));
+        } else if (day.error) {
+            this._content.add_child(this._errorBox(day.error));
+        } else if (!rows.length) {
+            this._content.add_child(this._empty(F.nothingOn(day.date, today, this._config.tefillah),
+                'Try a different tefillah, or another day.'));
+        } else {
+            this._content.add_child(this._moreRow(
+                day.minyanim.length > rows.length ? `${day.minyanim.length - rows.length} more on ShulGo` : 'This day on ShulGo',
+                `${this._extension.api.siteUrl}/next?d=${day.date}&t=${this._config.tefillah}`));
+        }
+    }
+
     _renderMinyanim() {
         const { state } = this._store;
 
-        // Which tefillah.
+        this._content.add_child(this._whenChips());
+        if (this._calendarAt)
+            this._content.add_child(this._calendar());
+
+        // Which tefillah. "Next" is what's next from now; on a picked day the same choice means all of them.
         const chips = new St.BoxLayout({ style_class: 'shulgo-chips', x_expand: true });
         for (const chip of TEFILLAH_CHIPS) {
             const button = new St.Button({
-                label: chip.label,
+                label: chip.id === 'next' && state.day ? 'All' : chip.label,
                 style_class: `shulgo-chip${this._config.tefillah === chip.id ? ' shulgo-chip-active' : ''}`,
                 can_focus: true,
             });
@@ -554,6 +693,12 @@ class ShulGoIndicator extends PanelMenu.Button {
         }
         this._content.add_child(chips);
 
+        if (state.day) {
+            this._renderDay(state.day);
+
+            return;
+        }
+
         if (state.error && !state.minyanim.length) {
             this._content.add_child(this._errorBox(state.error));
 
@@ -563,7 +708,7 @@ class ShulGoIndicator extends PanelMenu.Button {
         if (!state.minyanim.length) {
             this._content.add_child(this._empty(
                 `Nothing in the next ${this._config.windowMinutes} minutes.`,
-                'Try a longer window in Settings, or look on ShulGo.'));
+                'Try Today or Tomorrow above, or a longer window in Settings.'));
 
             return;
         }
@@ -584,21 +729,22 @@ class ShulGoIndicator extends PanelMenu.Button {
         }
     }
 
-    _minyanRow(item, isHeadline) {
-        const urgency = F.urgency(item);
+    /** `planned`: one in a picked day's list, where nobody has worked out whether you'd get there in time. */
+    _minyanRow(item, isHeadline, planned = false) {
+        const urgency = planned && item.can_make_it !== false ? 'unknown' : F.urgency(item);
         const row = new St.BoxLayout({
             style_class: `shulgo-row shulgo-row-${urgency}${isHeadline ? ' shulgo-row-first' : ''}`,
             x_expand: true,
         });
 
-        row.add_child(new St.Widget({ style_class: `shulgo-dot shulgo-dot-${urgency}`, y_align: Clutter.ActorAlign.CENTER }));
+        if (!planned)
+            row.add_child(new St.Widget({ style_class: `shulgo-dot shulgo-dot-${urgency}`, y_align: Clutter.ActorAlign.CENTER }));
 
         const timeBox = new St.BoxLayout({ ...VERTICAL, style_class: 'shulgo-time-box', y_align: Clutter.ActorAlign.CENTER });
         timeBox.add_child(new St.Label({ text: item.display_time || '', style_class: 'shulgo-time' }));
-        timeBox.add_child(new St.Label({
-            text: F.countdown(F.minutesUntil(item.starts_at)),
-            style_class: `shulgo-countdown shulgo-countdown-${urgency}`,
-        }));
+        const soon = planned ? F.plannedCountdown(item) : F.countdown(F.minutesUntil(item.starts_at));
+        if (soon)
+            timeBox.add_child(new St.Label({ text: soon, style_class: `shulgo-countdown shulgo-countdown-${urgency}` }));
         row.add_child(timeBox);
 
         const textBox = new St.BoxLayout({ ...VERTICAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER });
@@ -756,8 +902,6 @@ class ShulGoIndicator extends PanelMenu.Button {
             });
             row.add_child(new St.Label({ text: zman.label, style_class: 'shulgo-zman-label', x_expand: true }));
             row.add_child(new St.Label({ text: zman.display, style_class: 'shulgo-zman-time' }));
-            if (zman.past && !zman.isNext)
-                row.opacity = 130;
             card.add_child(row);
         });
         this._content.add_child(card);

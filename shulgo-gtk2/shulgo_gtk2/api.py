@@ -51,6 +51,9 @@ TTL = {
     u'shiurim': 600,
 }
 
+# A whole day somebody picked to plan for changes far more slowly than "the next two hours".
+DAY_TTL = 600
+
 # How old a written-down answer may be and still be worth showing when we can't reach ShulGo.
 # Generous, because the alternative is a blank menu; being honest about the age is the UI's job.
 OFFLINE_TTL = {
@@ -195,11 +198,23 @@ class ShulGoApi(object):
 
     # ---- the endpoints this widget uses ------------------------------------------------------
 
-    def next(self, lat, lng, tefillah=u'next', window_min=120, mode=u'drive'):
-        u"""Minyanim starting soon near a point, soonest first."""
-        q = {u'lat': lat, u'lng': lng, u'window': window_min, u'mode': mode}
+    def next(self, lat, lng, tefillah=u'next', window_min=120, mode=u'drive', date=None):
+        u"""Minyanim near a point, soonest first: the ones starting soon, or, with a date (Y-M-D, today
+        to 30 days ahead), that whole day there — the rest of it, for today.
+
+        A day is remembered for ten minutes and never written down: in Brooklyn it is hundreds of
+        minyanim, and the file is read whole every time the widget starts.
+        """
+        q = {u'lat': lat, u'lng': lng, u'mode': mode}
+        if date:
+            q[u'date'] = date
+        else:
+            q[u'window'] = window_min
         if tefillah and tefillah != u'next':
             q[u'tefillah'] = tefillah
+
+        if date:
+            return self._get(u'next', q, ttl=DAY_TTL, keep=False)
 
         return self._get(u'next', q)
 
@@ -300,11 +315,12 @@ class ShulGoApi(object):
 
         return self._url(path, coarse)
 
-    def _get(self, path, query, fresh=False):
+    def _get(self, path, query, fresh=False, ttl=None, keep=True):
         url = self._url(path, query)
         key = self._cache_key(path, query)
         now = time.time()
-        ttl = TTL.get(path, 60)
+        if ttl is None:
+            ttl = TTL.get(path, 60)
 
         if not fresh:
             hit = self._fresh.get(key)
@@ -331,7 +347,7 @@ class ShulGoApi(object):
         value = self._fetch(url)
         if value[u'ok']:
             self._fresh[key] = (time.time(), value)
-            if self._kept is not None:
+            if keep and self._kept is not None:
                 self._kept.set(key, {u'data': value.get(u'data'), u'meta': value.get(u'meta', {})})
                 self._kept.save()
 

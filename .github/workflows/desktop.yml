@@ -106,6 +106,36 @@ jobs:
           # keychain and fails rather than producing an unsigned build.
           CSC_IDENTITY_AUTO_DISCOVERY: false
           USE_SYSTEM_FPM: 'true'
+      # The 32-bit and the ARM installers, one at a time: see the script for why not in one go.
+      - name: Build the other Windows installers
+        if: runner.os == 'Windows'
+        run: npm run dist:other-windows
+      - name: Install it, start it, uninstall it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ../packaging/try-windows.ps1 -Desktop (Get-ChildItem 'dist/ShulGo Setup *.exe' | Where-Object Name -NotMatch '32bit|arm64').FullName
+      - name: Open the disk image and start the app (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/shulgo dist/ShulGo-*-arm64.dmg
+          cp -R /tmp/shulgo/ShulGo.app /Applications/
+          hdiutil detach /tmp/shulgo
+          codesign --verify --deep --strict /Applications/ShulGo.app
+          open /Applications/ShulGo.app
+          sleep 10
+          pgrep -f /Applications/ShulGo.app
+          pkill -f /Applications/ShulGo.app
+      # Not the .pacman: an Ubuntu machine can't install one. It is the same tree as the other two.
+      - name: Install it, start it, uninstall it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb
+          sudo apt-get install -y ./dist/shulgo-desktop_*.deb
+          (xvfb-run -a /opt/ShulGo/shulgo-desktop > /tmp/ran 2>&1 &) ; sleep 10
+          pgrep -f /opt/ShulGo/shulgo-desktop || { cat /tmp/ran; exit 1; }
+          pkill -f /opt/ShulGo/shulgo-desktop
+          sudo apt-get remove -y shulgo-desktop
+          test ! -e /opt/ShulGo && test ! -e /usr/share/applications/shulgo-desktop.desktop
       - name: Keep the installers
         uses: actions/upload-artifact@v4
         with:
@@ -122,26 +152,23 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The two Python widgets, which are what 32-bit Linux has to use. Electron has shipped no
-  # linux-ia32 build since version 4 — its releases carry linux-x64, linux-arm64 and linux-armv7l
-  # and nothing else — so on an i686 machine the desktop app is not merely awkward, it does not
-  # exist. shulgo-xfce and shulgo-gtk2 are what runs there, and until now neither had a package
-  # anybody could download and open.
-  #
-  # One ordinary Ubuntu runner builds both: there is nothing compiled, so each package is
-  # architecture-independent and the same file installs on i686, x86_64 and arm64. They ride in the
-  # same release as the desktop app so that one page has every way of getting ShulGo onto a
-  # computer, which is the whole point of the exercise.
+  # Everything that isn't Electron: the light tray widget (which is what 32-bit Linux has to use, Electron having shipped
+  # no linux-ia32 build since version 4), the GNOME one, the one-file installer for any other Linux, and the installer
+  # for Windows 7 and 8. Nothing in them is compiled, so one Ubuntu runner makes them all and each file serves every
+  # processor. They ride in the same release as the desktop app, so that one page has every way of getting ShulGo onto a
+  # computer.
   widgets:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: fpm, and rpmbuild for the .rpm
+      - name: fpm, rpmbuild, bsdtar and makensis
         run: |
           sudo gem install --no-document fpm
-          sudo apt-get update && sudo apt-get install -y rpm
-          # No bsdtar here: these two make a .deb and an .rpm and no Arch package. The Xfce
-          # widget's Arch users have the PKGBUILD, which is what the AUR wants anyway.
+          sudo apt-get update && sudo apt-get install -y rpm libarchive-tools nsis
+      - name: The widgets' own tests
+        run: |
+          node --test shulgo-core/tests/*.test.mjs desktop/tests/*.test.mjs
+          make -C shulgo-xfce check
       - name: Build the packages
         run: sh packaging/build-linux-widgets.sh "$GITHUB_WORKSPACE/widget-packages"
       - uses: actions/upload-artifact@v4
@@ -151,14 +178,51 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Every Linux package, on the distributions it is for: installed, run, removed, and nothing left behind.
+  try-linux:
+    needs: widgets
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:stable', 'ubuntu:24.04', 'fedora:latest', 'opensuse/tumbleweed', 'archlinux:latest']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: shulgo-widgets-linux
+          path: packages
+      - run: docker run --rm -v "$PWD/packages:/p:ro" -v "$PWD/packaging:/t:ro" ${{ matrix.image }} sh /t/try-packages.sh /p
+
+  try-old-windows:
+    needs: widgets
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: shulgo-widgets-linux
+          path: packages
+      - name: Install it, start it, uninstall it
+        shell: pwsh
+        run: packaging/try-windows.ps1 -Tray packages/ShulGo-Setup-Windows-7-8.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: how-it-looked-on-windows
+          path: windows-tray.png
+          if-no-files-found: ignore
+          retention-days: 30
+
   release:
     # Only for a deliberate tag: `git tag desktop-v1.0.0 && git push origin desktop-v1.0.0`.
     if: startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: [build, widgets]
+    needs: [build, widgets, try-linux, try-old-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: shulgo-*
           path: installers
           merge-multiple: true
       # "ShulGo desktop desktop-v1.0.0" is what `ShulGo desktop ${{ github.ref_name }}` produced,
@@ -179,35 +243,27 @@ jobs:
           # The version is substituted rather than typed, because it was typed for desktop-v1.0.0
           # and the next tag would have published notes naming the previous tag's files.
           body: |
-            The ShulGo desktop widget: the next minyan near you in the menu bar or tray, with events,
-            mikvaos and today's zmanim.
+            ShulGo beside the clock: the next minyan near you, events, mikvaos and today's zmanim. **New: find a
+            minyan for today, tomorrow or any day in the next month.** It is in every one of these.
 
-            **Which file?**
+            **Not sure which file?** [shulgo.com/download](https://shulgo.com/download) picks the one for your
+            computer and gives the steps to install and uninstall it.
 
-            - **Mac** — `ShulGo-${{ steps.version.outputs.number }}-arm64.dmg` for Apple Silicon
-              (M1 and later), `ShulGo-${{ steps.version.outputs.number }}.dmg` for an Intel Mac. The
-              `.zip` files are the same app without the disk image.
-            - **Windows** — `ShulGo.Setup.${{ steps.version.outputs.number }}.exe` installs it.
-              `ShulGo.${{ steps.version.outputs.number }}.exe` is the portable build: it runs where
-              you put it and installs nothing.
-            - **Linux, 64-bit** — take the one your system uses: `.deb` for Debian, Ubuntu and
-              Mint; `.rpm` for Fedora, RHEL and openSUSE; `.pacman` for Arch and Manjaro; or the
-              `.AppImage`, which needs no installing at all. Files with `arm64` in the name are for
-              Apple Silicon under Asahi, a Raspberry Pi and other arm64 machines — there is no
-              arm64 AppImage, because electron-builder's arm64 runtime asks the system for a
-              library that is not there.
-            - **Linux, 32-bit** — `shulgo-xfce_*_all.deb` or `shulgo-xfce-*.noarch.rpm`. This is a
-              different, much lighter widget, in Python rather than Electron, and it is what 32-bit
-              machines need: Electron has shipped no 32-bit Linux build since 2018. The same file
-              installs on 32-bit and 64-bit alike. For a really old desktop — Ubuntu 7.10 and its
-              kin — `shulgo-gtk2_*_all.deb`.
+            - **Mac** (macOS 12 or later): `ShulGo-${{ steps.version.outputs.number }}-arm64.dmg` for Apple Silicon (M1 and later),
+              `ShulGo-${{ steps.version.outputs.number }}.dmg` for Intel. The `.zip` files are the same app without the disk image.
+            - **Windows 10 and 11**: `ShulGo.Setup.${{ steps.version.outputs.number }}.exe`. The same with `-arm64` is for
+              Snapdragon PCs and with `-32bit` for 32-bit Windows 10. `ShulGo.${{ steps.version.outputs.number }}.exe` is the
+              portable build, which installs nothing.
+            - **Windows 7, 8 and 8.1**: `ShulGo-Setup-Windows-7-8.exe`.
+            - **Linux, 64-bit**: `shulgo-desktop` as a `.deb` (Debian, Ubuntu, Mint), `.rpm` (Fedora, RHEL, openSUSE)
+              or `.pacman` (Arch, Manjaro). The `.AppImage` is for any other, and offers to install itself. Files with
+              `arm64` or `aarch64` in the name are for a Raspberry Pi and other ARM machines.
+            - **GNOME 45 or later**: `shulgo-gnome`, which writes the next minyan in the top bar. Jewbuntu has it already.
+            - **Light version, 32-bit Linux included**: `shulgo-xfce`. `ShulGo-linux-any.run` is the same for any
+              distribution at all: `sh ShulGo-linux-any.run`. `shulgo-gtk2` is for Jewbuntu Classic.
 
-            **Removing it.** Uninstall the usual way for your system: Add or Remove Programs on
-            Windows, your package manager or software centre on Linux, or drag the app to the Trash
-            on a Mac. That leaves your settings and the key linking this computer behind, so there
-            is also **Remove ShulGo from this computer** in Settings, which clears those, stops it
-            opening at login and shows you where to unlink the computer from your account.
+            **Uninstalling.** Each comes off the usual way for its system. To take your settings and this computer's key
+            with it, first choose **Remove ShulGo from this computer** (or **Forget this computer**) in ShulGo's Settings.
 
-            These builds are **not signed yet**. macOS will say the app is from an unidentified
-            developer (right-click › Open the first time); Windows SmartScreen will warn before the
-            installer runs. Linux AppImage and .deb need no signature.
+            These builds are **not signed**. On a Mac: open it once, choose Done, then System Settings › Privacy &
+            Security › Open Anyway. On Windows: More info, then Run anyway.

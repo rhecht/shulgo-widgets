@@ -16,6 +16,9 @@ contextBridge.exposeInMainWorld('shulgo', {
     },
 
     refresh: () => ipcRenderer.invoke('shulgo:refresh'),
+    // Y-M-D for that day's minyanim, or null for what's next from now.
+    pickDay: (date) => ipcRenderer.invoke('shulgo:pickDay', date),
+    onFind: (callback) => ipcRenderer.on('shulgo:find', (_event, which) => callback(which)),
     set: (changes) => ipcRenderer.invoke('shulgo:set', changes),
     openExternal: (url) => ipcRenderer.invoke('shulgo:openExternal', url),
     openSettings: () => ipcRenderer.invoke('shulgo:openSettings'),

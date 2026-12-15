@@ -166,6 +166,11 @@
       <summary>How many rows a list in the top-bar menu shows</summary>
     </key>
 
+    <key name="offered-top-bar" type="b">
+      <default>false</default>
+      <summary>Whether the ShulGo window has offered to switch the top-bar widget on</summary>
+    </key>
+
     <key name="migrated-from-jewbuntu" type="b">
       <default>false</default>
       <summary>Whether the old org.jewbuntu.shulgo settings have been brought across</summary>

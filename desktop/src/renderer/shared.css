@@ -20,8 +20,9 @@
   --raised: #1c2740;
   --line: #26324a;
   --text: #f2f4f7;
-  --muted: #a9b3c2;
-  --faint: #8f9bad;
+  /* White, near enough: grey on navy can't be read, so the small print is told apart by its size. */
+  --muted: #eef2f8;
+  --faint: #e3e9f2;
   --accent: #8fb3ea;
 
   --good: #5fd39a;
