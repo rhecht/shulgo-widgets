@@ -61,12 +61,21 @@ if ($Tray) {
     Until 'it kept the answer for when the network is down' 10 { (Get-Content "$env:APPDATA\ShulGo\tray.json" -Raw) -match '"last".*Cong. Example on Maple' }
     Start-Process $old $words -Wait
     Until 'starting it again opened the window, which looked today up' 30 { (Get-Content asked.txt -Raw) -match 'date=\d{4}-\d\d-\d\d&tefillah=next' }
-    Start-Sleep 3
+    # Read off the window itself. The pretend ShulGo's last minyan of the day is at 11:45 PM in New York.
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    function On-Screen {
+        $every = [Windows.Automation.Condition]::TrueCondition
+        $byName = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Find a minyan'
+        $window = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $byName)
+        if ($window) { $window.FindAll('Descendants', $every) | ForEach-Object { $_.Current.Name } }
+    }
+    try { Until 'the minyanim are in the window' 20 { (On-Screen) -match '\d+ minyan' } } catch { On-Screen; $missing = $_ }
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $size = [Windows.Forms.SystemInformation]::VirtualScreen
     $picture = New-Object Drawing.Bitmap $size.Width, $size.Height
     [Drawing.Graphics]::FromImage($picture).CopyFromScreen($size.Location, [Drawing.Point]::Empty, $size.Size)
     $picture.Save((Join-Path (Get-Location) 'windows-tray.png'))
+    if ($missing) { throw $missing }
     if ($running.HasExited) { Get-Content errors.txt; throw 'FAILED: it stopped by itself' }
     if ((Get-Item errors.txt).Length) { Get-Content errors.txt; throw 'FAILED: it ran, with errors' }
 

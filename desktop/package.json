@@ -89,6 +89,15 @@
         "StartupWMClass": "ShulGo"
       }
     },
+    "deb": {
+      "afterInstall": "build/after-install.tpl"
+    },
+    "rpm": {
+      "afterInstall": "build/after-install.tpl"
+    },
+    "pacman": {
+      "afterInstall": "build/after-install.tpl"
+    },
     "nsis": {
       "include": "build/installer.nsh",
       "oneClick": false,

@@ -31,7 +31,7 @@ function minyan(tefillah, date, h, m, i, extra = {}) {
 }
 
 function next(q) {
-    const wanted = (t) => !q.tefillah || q.tefillah === t;
+    const wanted = (t) => !['shacharis', 'mincha', 'maariv'].includes(q.tefillah) || q.tefillah === t;
     if (q.date) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(q.date) || q.date < today() || q.date > addDays(today(), 30))
             return { data: [], meta: { date: null } };

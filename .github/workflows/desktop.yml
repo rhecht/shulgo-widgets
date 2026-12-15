@@ -256,7 +256,8 @@ jobs:
               portable build, which installs nothing.
             - **Windows 7, 8 and 8.1**: `ShulGo-Setup-Windows-7-8.exe`.
             - **Linux, 64-bit**: `shulgo-desktop` as a `.deb` (Debian, Ubuntu, Mint), `.rpm` (Fedora, RHEL, openSUSE)
-              or `.pacman` (Arch, Manjaro). The `.AppImage` is for any other, and offers to install itself. Files with
+              or `.pacman` (Arch, Manjaro). The `.AppImage` is for any other, and offers to install itself
+              (not on Ubuntu, which stops it from starting: take the `.deb`). Files with
               `arm64` or `aarch64` in the name are for a Raspberry Pi and other ARM machines.
             - **GNOME 45 or later**: `shulgo-gnome`, which writes the next minyan in the top bar. Jewbuntu has it already.
             - **Light version, 32-bit Linux included**: `shulgo-xfce`. `ShulGo-linux-any.run` is the same for any
